@@ -96,20 +96,26 @@ async function verifySync(expectedHead) {
     const [meta, p] = line.split('\t');
     localMap[p] = meta.split(/\s+/)[1];
   }
-  let commits = null;
+  const eq = (a, b) => {
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => a[k] === b[k]);
+  };
+  let commits = null, remoteMap = null;
   for (let i = 0; i < 6; i++) {
     commits = await githubApi('/commits?per_page=1');
-    const head = commits && commits.data && commits.data[0] ? commits.data[0].sha : '';
-    if (!expectedHead || head.startsWith(expectedHead)) break;
+    const tree = await githubApi('/git/trees/main?recursive=1');
+    if (tree && tree.data && tree.data.tree) {
+      remoteMap = {};
+      for (const t of tree.data.tree) if (t.type === 'blob') remoteMap[t.path] = t.sha;
+      const head = commits && commits.data && commits.data[0] ? commits.data[0].sha : '';
+      if (eq(localMap, remoteMap) && (!expectedHead || head.startsWith(expectedHead))) break;
+    }
     await sleep(1200);
   }
-  const tree = await githubApi('/git/trees/main?recursive=1');
-  if (!tree || !tree.data || !tree.data.tree) {
+  if (!remoteMap) {
     console.log('[push] 远端文件树暂不可读，跳过 SHA 核对');
     return;
   }
-  const remoteMap = {};
-  for (const t of tree.data.tree) if (t.type === 'blob') remoteMap[t.path] = t.sha;
   const onlyLocal = Object.keys(localMap).filter((k) => !(k in remoteMap));
   const onlyRemote = Object.keys(remoteMap).filter((k) => !(k in localMap));
   const diff = Object.keys(localMap).filter((k) => k in remoteMap && localMap[k] !== remoteMap[k]);
