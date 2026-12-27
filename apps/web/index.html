@@ -16,6 +16,10 @@
         <option value="usr_manager|bid_manager">投标经理 (bid_manager)</option>
         <option value="usr_analyst|analyst">解析专员 (analyst)</option>
         <option value="usr_quote|quote_lead">报价负责人 (quote_lead)</option>
+        <option value="usr_commercial|commercial_lead">商务负责人 (commercial_lead)</option>
+        <option value="usr_tech|tech_lead">技术负责人 (tech_lead)</option>
+        <option value="usr_reviewer|reviewer">复核人员 (reviewer)</option>
+        <option value="usr_mgmt|management">管理层 (management)</option>
         <option value="usr_viewer|viewer">只读 (viewer)</option>
       </select>
     </label>
@@ -31,6 +35,10 @@
     <button data-tab="elements">招标要素</button>
     <button data-tab="quotes">报价中心</button>
     <button data-tab="knowledge">企业知识库</button>
+    <button data-tab="radar">商机雷达</button>
+    <button data-tab="company">公司资料库</button>
+    <button data-tab="compile">智能编制</button>
+    <button data-tab="approval">人工审批</button>
     <button data-tab="audit">审计日志</button>
   </nav>
 
@@ -92,6 +100,55 @@
       <button id="addKnowledge">入库</button>
     </div>
     <div id="knowledgeList" class="list"></div>
+  </section>
+
+  <section id="panel-radar" class="panel">
+    <div class="bar">
+      <input id="oppTitle" placeholder="招标标题（如 2026年度广告物料及条幅采购）">
+      <select id="oppPlatform">
+        <option value="合肥优质采">合肥优质采(一梯队)</option>
+        <option value="安徽省公共资源交易中心">安徽省公共资源交易中心(二梯队)</option>
+        <option value="江苏公共资源交易中心">江苏公共资源交易中心(二梯队)</option>
+        <option value="中国政府采购网">中国政府采购网(三梯队)</option>
+      </select>
+      <select id="oppMethod"><option value="竞争性谈判">竞争性谈判</option><option value="商务谈判">商务谈判</option><option value="竞争性磋商">竞争性磋商</option><option value="公开招标">公开招标</option><option value="询价">询价</option></select>
+      <select id="oppEval"><option value="综合评分">综合评分</option><option value="性价比">性价比</option><option value="最低评标价">最低评标价</option></select>
+      <input id="oppBudget" type="number" placeholder="预算(元)" value="600000" style="width:120px">
+      <button id="collectOpp">采集评分</button>
+    </div>
+    <div id="opportunitiesList" class="list"></div>
+  </section>
+
+  <section id="panel-company" class="panel">
+    <div class="bar">
+      <span id="companyOverview" class="note">加载中…</span>
+    </div>
+    <div class="bar">
+      <select id="cmpTable"></select>
+      <input id="cmpName" placeholder="资料名称（如 营业执照 / 某项目业绩）">
+      <input id="cmpAttr" placeholder="主属性值（证号/金额/单价等）">
+      <input id="cmpValid" type="date" title="有效期至">
+      <input id="cmpSource" placeholder="来源文件（必填，如 营业执照.pdf）">
+      <button id="addCompanyRecord">入库</button>
+    </div>
+    <div id="companyList" class="list"></div>
+  </section>
+
+  <section id="panel-compile" class="panel">
+    <div class="bar">
+      <input id="chapterTitle" placeholder="章节（如 资格响应 / 实施方案 / 商务响应）">
+      <select id="compileMode"><option value="strict">严格引用模式</option><option value="draft">扩展草拟模式</option><option value="skeleton">仅结构模式</option></select>
+      <button id="genSection">生成章节草稿</button>
+    </div>
+    <div id="sectionsList" class="list"></div>
+  </section>
+
+  <section id="panel-approval" class="panel">
+    <div class="bar">
+      <button id="initApproval">初始化当前项目 5 级审批</button>
+      <span class="note">资格准入 → 商务报价审核 → 投标决策 Go/No-Go → 标书终审签发 → CA 授权递交确认</span>
+    </div>
+    <div id="approvalsList" class="list"></div>
   </section>
 
   <section id="panel-audit" class="panel">

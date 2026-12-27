@@ -76,6 +76,32 @@ const STATE_MACHINES = Object.freeze({
     rejected: ['pending'],
     confirmed: [],
   },
+  // 商机（雷达采集 → 评分 → 商机池分级 → 立项/放弃）
+  opportunity: {
+    collected: ['scored', 'dropped'],
+    scored: ['pooled', 'dropped'],
+    pooled: ['converted', 'dropped'],
+    converted: [],
+    dropped: [],
+  },
+  // CA 办理门禁评估
+  ca_decision: {
+    evaluating: ['approved', 'rejected'],
+    approved: [],
+    rejected: [],
+  },
+  // 标书章节草稿
+  section: {
+    draft: ['reviewed', 'confirmed'],
+    reviewed: ['draft', 'confirmed'],
+    confirmed: [],
+  },
+  // 5 级人工审批（逐级推进，驳回即终止）
+  approval: {
+    pending: ['approved', 'rejected'],
+    approved: [],
+    rejected: [],
+  },
 });
 
 function assertTransition(kind, from, to) {

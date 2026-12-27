@@ -37,4 +37,36 @@ for (const [i, name] of SAMPLES.entries()) {
 }
 
 console.log(`[seed] created ${created.length} sample projects in ${dataDir}`);
+
+// Phase 2 演示样本（幂等：仅当商机库为空时写入）
+if (domain.listOpportunities(orgId, actor).length === 0) {
+  const OPPS = [
+    { title: '2026年度广告物料及条幅定点采购', platform: '合肥优质采', region: '安徽合肥', procurement_method: '竞争性谈判', eval_method: '综合评分', budget: 1200000 },
+    { title: '文明城市宣传标牌标志制作项目', platform: '合肥优质采', region: '安徽合肥', procurement_method: '商务谈判', eval_method: '综合评分', budget: 650000 },
+    { title: '政务中心数码印刷及单页折页采购', platform: '安徽省公共资源交易中心', region: '安徽合肥', procurement_method: '竞争性磋商', eval_method: '综合评分', budget: 420000 },
+    { title: '园区导视系统及名片制作', platform: '江苏公共资源交易中心', region: '江苏南京', procurement_method: '公开招标', eval_method: '性价比', budget: 800000 },
+    { title: '户外媒体广告投放及网络推广服务', platform: '中国政府采购网', region: '上海', procurement_method: '公开招标', eval_method: '最低评标价', budget: 900000 },
+  ];
+  const opps = OPPS.map((o) => domain.collectOpportunity({ orgId, ...o, actor }));
+  opps.forEach((o) => domain.evaluateCa({ orgId, opportunityId: o.id, actor }));
+
+  const CMP = [
+    { table: 'company_profile', data: { company_name: '示例广告有限公司', credit_code: '91310100XXXXXXXX', legal_representative: '—', registered_capital: '500万元', phone: '0000-00000000' }, sourceFile: '营业执照.pdf', sourcePage: 1 },
+    { table: 'company_qualification', data: { name: '营业执照', cert_no: '91310100XXXXXXXX', valid_until: '2099-12-31' }, sourceFile: '营业执照.pdf', sourcePage: 1 },
+    { table: 'company_equipment', data: { name: '大幅面喷绘机', model: 'EPSON S80600', qty: 2, capacity: '日产 300 ㎡' }, sourceFile: '设备清单.pdf', sourcePage: 1 },
+    { table: 'company_performance', data: { project_name: '某政府年度宣传物料采购', client: '某单位', amount: 380000, contract_date: '2025-06-18' }, sourceFile: '合同扫描件.pdf', sourcePage: 3 },
+    { table: 'company_price_history', data: { item_name: '条幅(喷绘布)', unit: '平方米', unit_price: 35, year: '2025' }, sourceFile: '历史报价单.pdf', sourcePage: 2 },
+    { table: 'company_material_cost', data: { material_name: '喷绘布', spec: '520g', unit: '平方米', unit_cost: 18 }, sourceFile: '材料采购单.pdf', sourcePage: 1 },
+    { table: 'company_case_assets', data: { title: '导视标牌样图', category: '标牌', craft: 'UV打印+烤漆' }, sourceFile: '样图册.pdf', sourcePage: 5 },
+  ];
+  const records = CMP.map((c) => domain.addCompanyRecord({ orgId, ...c, actor }));
+
+  const firstProject = created[0];
+  const qual = records.find((r) => r.name === '营业执照');
+  domain.generateSection({ orgId, projectId: firstProject, chapter: '资格响应', mode: 'strict', evidenceIds: [qual.id], actor });
+  domain.generateSection({ orgId, projectId: firstProject, chapter: '实施方案', mode: 'skeleton', actor });
+  domain.initApproval(orgId, firstProject, actor);
+  console.log(`[seed] phase2 samples: ${opps.length} opportunities, ${records.length} company records, 2 sections, 1 approval`);
+}
+
 console.log('[seed] dashboard:', JSON.stringify(domain.dashboard(orgId, actor)));

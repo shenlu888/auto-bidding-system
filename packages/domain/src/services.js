@@ -7,22 +7,29 @@ const {
 } = require('../../shared/src');
 
 /** 角色权限矩阵：对齐《开发前准备总文件 V2.0》第 4 章 9 类角色 */
-const BID_LEAD_PERMS = ['project:*', 'file:*', 'parse:*', 'element:*', 'task:*', 'audit:read', 'dashboard:read'];
+const BID_LEAD_PERMS = ['project:*', 'file:*', 'parse:*', 'element:*', 'task:*', 'audit:read', 'dashboard:read',
+  'opportunity:*', 'ca:*', 'company:*', 'section:*', 'approval:*'];
 const DEFAULT_PERMISSIONS = Object.freeze({
   platform_admin: ['*'], // 平台管理员：用户/组织/字典/参数/日志，不默认拥有业务编辑权
   org_admin: ['user:*', 'project:read', 'audit:read', 'dashboard:read'], // 组织管理员
   bid_lead: BID_LEAD_PERMS, // 投标负责人
-  commercial_lead: ['project:read', 'file:read', 'file:upload', 'element:*', 'task:*', 'parse:read'], // 商务负责人
-  tech_lead: ['project:read', 'file:read', 'element:read', 'element:confirm', 'task:*', 'parse:read'], // 技术负责人
-  quote_lead: ['project:read', 'file:read', 'quote:*', 'element:read', 'dashboard:read'], // 报价负责人
-  reviewer: ['project:read', 'file:read', 'element:read', 'element:confirm', 'audit:read', 'task:read'], // 复核人员
-  management: ['project:read', 'dashboard:read', 'audit:read', 'task:read'], // 管理层：默认只读
+  commercial_lead: ['project:read', 'file:read', 'file:upload', 'element:*', 'task:*', 'parse:read',
+    'opportunity:*', 'ca:evaluate', 'ca:read', 'company:read', 'approval:quote', 'approval:read'], // 商务负责人
+  tech_lead: ['project:read', 'file:read', 'element:read', 'element:confirm', 'task:*', 'parse:read',
+    'company:read', 'section:*', 'approval:final', 'approval:read'], // 技术负责人
+  quote_lead: ['project:read', 'file:read', 'quote:*', 'element:read', 'dashboard:read',
+    'company:read', 'approval:quote', 'approval:read'], // 报价负责人
+  reviewer: ['project:read', 'file:read', 'element:read', 'element:confirm', 'audit:read', 'task:read',
+    'company:read', 'section:read', 'section:review', 'approval:read', 'approval:qualification', 'approval:final'], // 复核人员
+  management: ['project:read', 'dashboard:read', 'audit:read', 'task:read',
+    'opportunity:read', 'company:read', 'approval:read', 'approval:decision', 'approval:ca_submit', 'approval:init'], // 管理层：投标决策与终审
   external: ['project:read', 'task:read', 'file:read'], // 外部协作人员：禁止访问知识库全集
   // 兼容 Phase 1 骨架的简化角色别名
   admin: ['*'],
   bid_manager: BID_LEAD_PERMS,
-  analyst: ['project:read', 'file:read', 'file:upload', 'parse:create', 'parse:read', 'parse:retry', 'element:read', 'element:confirm', 'task:read'],
-  viewer: ['project:read', 'file:read', 'parse:read', 'element:read'],
+  analyst: ['project:read', 'file:read', 'file:upload', 'parse:create', 'parse:read', 'parse:retry',
+    'element:read', 'element:confirm', 'task:read', 'opportunity:read', 'company:read'],
+  viewer: ['project:read', 'file:read', 'parse:read', 'element:read', 'opportunity:read', 'company:read', 'approval:read'],
 });
 
 class DomainService {
@@ -389,6 +396,14 @@ class DomainService {
       elements_pending: this.store.list('elements', orgId).filter((e) => e.status === 'pending').length,
       quotes: this.store.list('quotes', orgId).length,
       knowledge: this.store.list('knowledge', orgId).length,
+      opportunities: this.store.list('opportunities', orgId).length,
+      opportunities_s: this.store.list('opportunities', orgId).filter((o) => o.grade === 'S').length,
+      ca_decisions: this.store.list('ca_decisions', orgId).length,
+      sections: this.store.list('sections', orgId).length,
+      approvals: this.store.list('approvals', orgId).length,
+      company_active: ['company_profile', 'company_qualification', 'company_equipment', 'company_performance',
+        'company_price_history', 'company_material_cost', 'company_case_assets']
+        .reduce((s, t) => s + this.store.list(t, orgId).filter((r) => r.status !== 'expired').length, 0),
       tasks_open: this.store.list('tasks', orgId).filter((t) => t.status === 'pending').length,
       audit_count: this.store.state.audit_logs.filter((l) => l.org_id === orgId).length,
     };
@@ -399,5 +414,10 @@ class DomainService {
     return this.store.softDelete(collection, id, orgId, { actor: actor.id, requestId });
   }
 }
+
+// Phase 2 领域能力挂载（商机雷达 / 公司资料库 / 智能编制与审批）
+require('./radar').attachRadar(DomainService);
+require('./company').attachCompany(DomainService);
+require('./compilation').attachCompilation(DomainService);
 
 module.exports = { DomainService, DEFAULT_PERMISSIONS };

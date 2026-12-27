@@ -41,7 +41,7 @@ async function loadDashboard() {
   document.getElementById('kpis').innerHTML = [
     ['项目', d.projects], ['文件', d.files], ['解析成功', d.parse_tasks.succeeded],
     ['解析待办', d.parse_tasks.pending], ['解析失败', d.parse_tasks.failed], ['待确认要素', d.elements_pending],
-    ['报价单', d.quotes], ['知识条目', d.knowledge],
+    ['报价单', d.quotes], ['商机', d.opportunities], ['S级商机', d.opportunities_s], ['公司资料', d.company_active],
   ].map(([l, n]) => `<div class="kpi"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
 }
 
@@ -110,6 +110,52 @@ async function loadKnowledge() {
       <div class="meta">有效期至 ${esc(k.valid_until || '长期')}${k.source_file ? ' · 来源 ' + esc(k.source_file) : ''}</div></div></div>`).join('') : '<div class="empty">暂无知识条目</div>';
 }
 
+async function loadOpportunities() {
+  const rows = await api('GET', '/opportunities');
+  document.getElementById('opportunitiesList').innerHTML = rows.length ? rows.map((o) => `
+    <div class="row"><div class="main-info"><span class="grade ${o.grade}">${o.grade}</span><b>${esc(o.title)}</b>
+      <div class="meta">${esc(o.platform)} · ${esc(o.procurement_method)} / ${esc(o.eval_method)} · 预算 ¥${o.budget} · ${o.is_ad_production ? '广告制作类' : '非制作类(已过滤)'}</div>
+      <div class="note">评分 ${o.score} · ${esc(o.score_note)} · 命中 ${esc((o.keyword_match.keywords || []).join('、') || '无')}</div></div>
+      <div class="act"><button data-caeval="${o.id}">CA门禁评估</button></div></div>`).join('') : '<div class="empty">暂无商机，请在上方采集（示例：2026年度广告物料及条幅采购）</div>';
+}
+
+let companySchemaCache = null;
+async function loadCompany() {
+  if (!companySchemaCache) companySchemaCache = await api('GET', '/company/schema');
+  const sel = document.getElementById('cmpTable');
+  if (!sel.options.length) {
+    sel.innerHTML = Object.entries(companySchemaCache).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+  }
+  const ov = await api('GET', '/company/overview');
+  document.getElementById('companyOverview').textContent =
+    `近三年资料库(${ov.years}) · 有效 ${Object.values(ov.tables).reduce((s, t) => s + t.active, 0)} 条 · 过期 ${Object.values(ov.tables).reduce((s, t) => s + t.expired, 0)} 条 · 60天内将过期 ${ov.expiring_in_60_days} 条`;
+  const table = sel.value || 'company_qualification';
+  const rows = await api('GET', '/company/' + table);
+  document.getElementById('companyList').innerHTML = rows.length ? rows.map((r) => `
+    <div class="row"><div class="main-info"><b>${esc(r.name || r.project_name || r.company_name || r.item_name || r.material_name || r.title || r.id)}</b> ${badge(r.status)}
+      <div class="meta">来源 ${esc(r.source_file || '未标注')}${r.source_page ? ' 第' + r.source_page + '页' : ''} · 有效期 ${esc(r.valid_until || '长期')} · v${r.version}</div></div></div>`).join('') : '<div class="empty">该表暂无有效资料，请在上方录入并标注来源</div>';
+}
+
+async function loadSections() {
+  const pid = document.getElementById('fileProject').value;
+  const rows = await api('GET', '/sections' + (pid ? '?project_id=' + encodeURIComponent(pid) : ''));
+  document.getElementById('sectionsList').innerHTML = rows.length ? rows.map((s) => `
+    <div class="row"><div class="main-info" style="flex:1;min-width:300px"><b>${esc(s.title)}</b> ${badge(s.status)} <span class="badge">${esc(s.mode)}</span>
+      <div class="meta">引用证据 ${s.citations.length} 条 · 待确认 ${s.pending_items.length} 项 · 风险 ${s.risks.length} 项</div>
+      <pre class="body">${esc(s.body)}</pre>
+      ${s.risks.length ? '<div class="note">风险：' + esc(s.risks.join('；')) + '</div>' : ''}</div>
+      <div class="act">${s.status !== 'confirmed' ? `<button data-secrev="${s.id}" data-decision="confirm">人工确认</button>` : ''}</div></div>`).join('') : '<div class="empty">暂无章节草稿</div>';
+}
+
+async function loadApprovals() {
+  const rows = await api('GET', '/approvals');
+  document.getElementById('approvalsList').innerHTML = rows.length ? rows.map((a) => `
+    <div class="row"><div class="main-info" style="flex:1;min-width:320px"><b>项目 ${esc(a.project_id)}</b> ${badge(a.status)}
+      ${a.terminated ? '<span class="badge err">已驳回终止</span>' : ''}
+      <div class="steps">${a.steps.map((s) => `<span class="step ${s.status}${a.current_step === s.step ? ' current' : ''}">${s.step}. ${esc(s.label)} · ${s.status}</span>`).join('')}</div></div>
+      <div class="act">${!a.terminated && a.current_step ? `<button data-appr="${a.project_id}" data-step="${a.current_step}" data-decision="approve">通过第${a.current_step}级</button><button data-appr="${a.project_id}" data-step="${a.current_step}" data-decision="reject" class="sub">驳回</button>` : ''}</div></div>`).join('') : '<div class="empty">暂无审批流，点击上方初始化</div>';
+}
+
 async function loadAudit() {
   const rows = await api('GET', '/audit-logs?limit=50');
   document.getElementById('auditList').innerHTML = rows.length ? rows.map((l) => `
@@ -121,7 +167,8 @@ async function refreshAll() {
   try {
     await loadDashboard(); await loadProjects(); await loadFiles();
     await loadParse(); await loadElements(); await loadQuotes();
-    await loadKnowledge(); await loadAudit();
+    await loadKnowledge(); await loadOpportunities(); await loadCompany();
+    await loadSections(); await loadApprovals(); await loadAudit();
   } catch (e) { toast(e.message, true); }
 }
 
@@ -234,6 +281,86 @@ document.getElementById('addKnowledge').addEventListener('click', async () => {
       body: title, valid_until: document.getElementById('knwValid').value || null });
     document.getElementById('knwTitle').value = ''; toast('知识条目已入库'); await refreshAll();
   } catch (e) { toast(e.message, true); }
+});
+
+// 商机雷达
+document.getElementById('collectOpp').addEventListener('click', async () => {
+  const title = document.getElementById('oppTitle').value.trim();
+  if (!title) return toast('请输入招标标题', true);
+  try {
+    const o = await api('POST', '/opportunities', {
+      title, platform: document.getElementById('oppPlatform').value,
+      region: '安徽合肥', procurement_method: document.getElementById('oppMethod').value,
+      eval_method: document.getElementById('oppEval').value, budget: Number(document.getElementById('oppBudget').value) || 0,
+    });
+    document.getElementById('oppTitle').value = '';
+    toast(`商机分级 ${o.grade}（${o.score}分）`); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+document.getElementById('opportunitiesList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-caeval]');
+  if (!b) return;
+  try {
+    const r = await api('POST', `/opportunities/${b.dataset.caeval}/ca-evaluate`, {});
+    toast(r.should_apply ? 'CA门禁全通过，建议办理' : 'CA门禁：' + r.reason, !r.should_apply);
+    await refreshAll();
+  } catch (err) { toast(err.message, true); }
+});
+
+// 公司资料库
+document.getElementById('cmpTable').addEventListener('change', loadCompany);
+document.getElementById('addCompanyRecord').addEventListener('click', async () => {
+  const table = document.getElementById('cmpTable').value;
+  const name = document.getElementById('cmpName').value.trim();
+  const source = document.getElementById('cmpSource').value.trim();
+  if (!name || !source) return toast('资料名称与来源文件必填', true);
+  const data = { valid_until: document.getElementById('cmpValid').value || null };
+  if (table === 'company_qualification') { data.name = name; data.cert_no = document.getElementById('cmpAttr').value.trim(); }
+  else if (table === 'company_performance') { data.project_name = name; data.amount = Number(document.getElementById('cmpAttr').value) || 0; }
+  else if (table === 'company_price_history') { data.item_name = name; data.unit_price = Number(document.getElementById('cmpAttr').value) || 0; }
+  else if (table === 'company_material_cost') { data.material_name = name; data.unit_cost = Number(document.getElementById('cmpAttr').value) || 0; }
+  else if (table === 'company_equipment') { data.name = name; data.model = document.getElementById('cmpAttr').value.trim(); }
+  else if (table === 'company_case_assets') { data.title = name; data.craft = document.getElementById('cmpAttr').value.trim(); }
+  else { data.company_name = name; data.credit_code = document.getElementById('cmpAttr').value.trim(); }
+  try {
+    await api('POST', `/company/${table}`, { data, sourceFile: source, sourcePage: 1 });
+    document.getElementById('cmpName').value = ''; document.getElementById('cmpAttr').value = '';
+    toast('资料已入库并标注来源'); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+// 智能编制
+document.getElementById('genSection').addEventListener('click', async () => {
+  const chapter = document.getElementById('chapterTitle').value.trim();
+  const project_id = document.getElementById('fileProject').value;
+  if (!chapter || !project_id) return toast('请选择项目并填写章节名', true);
+  try {
+    const s = await api('POST', '/sections/generate', { project_id, chapter, mode: document.getElementById('compileMode').value });
+    document.getElementById('chapterTitle').value = '';
+    toast(`章节已生成：${s.generation_status}（引用 ${s.citations.length} 条）`); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+document.getElementById('sectionsList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-secrev]');
+  if (!b) return;
+  try { await api('POST', `/sections/${b.dataset.secrev}/review`, { decision: b.dataset.decision }); toast('章节已人工确认并留痕'); await refreshAll(); }
+  catch (err) { toast(err.message, true); }
+});
+
+// 人工审批
+document.getElementById('initApproval').addEventListener('click', async () => {
+  const project_id = document.getElementById('fileProject').value;
+  if (!project_id) return toast('请先选择项目', true);
+  try { await api('POST', '/approvals/init', { project_id }); toast('5 级审批流已初始化'); await refreshAll(); }
+  catch (e) { toast(e.message, true); }
+});
+document.getElementById('approvalsList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-appr]');
+  if (!b) return;
+  try {
+    await api('POST', `/approvals/${b.dataset.appr}/decide`, { step: Number(b.dataset.step), decision: b.dataset.decision });
+    toast(b.dataset.decision === 'reject' ? '已驳回，审批流终止' : `第 ${b.dataset.step} 级审批通过`); await refreshAll();
+  } catch (err) { toast(err.message, true); }
 });
 
 document.getElementById('refreshAudit').addEventListener('click', loadAudit);
