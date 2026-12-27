@@ -1,6 +1,11 @@
 {
   "name": "auto-bidding-system",
   "private": true,
-  "version": "0.1.0",
-  "description": "自动投标系统 Phase 1 工程骨架"
+  "version": "0.2.0",
+  "description": "自动投标系统 Phase 2 · 人机协同投标作业指挥台",
+  "scripts": {
+    "start": "node scripts/start.js",
+    "seed": "node scripts/seed.js",
+    "test": "node --test tests/*.test.js"
+  }
 }
