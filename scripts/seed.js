@@ -110,4 +110,30 @@ if (domain.listCaLedger(orgId, actor).length === 0) {
   console.log('[seed] phase3 samples: 2 CA ledger, 1 registration, 1 bid opening, 1 CA submission');
 }
 
+// Phase 4 演示样本（6.9 参数响应与偏离表 + 6.12 导出前检查门禁）
+if (domain.listParamResponses(orgId, actor).length === 0) {
+  const p4Project = created[3];
+  const evidence = domain.listCompanyRecords(orgId, 'company_qualification', actor)[0];
+  const samples = [
+    { param_code: 'T-01', param_name: '喷绘布克重', requirement: '≥300 g/m²', response_value: '320',
+      response_unit: 'g/m²', product: '喷绘布', section: '技术响应', scoring_item: '材料质量',
+      evidence_id: evidence && evidence.id },
+    { param_code: 'T-02', param_name: '日产能', requirement: '≥200 平方米', response_value: '300',
+      response_unit: '平方米', product: '喷绘布', section: '技术响应', scoring_item: '供货能力' },
+    { param_code: 'T-03', param_name: '交付周期', requirement: '<= 3 天', response_value: '5',
+      response_unit: '天', product: '标牌', section: '商务响应', scoring_item: '交付时效' },
+    { param_code: 'T-04', param_name: '质保年限', requirement: '≥ 2 年', response_value: '',
+      response_unit: '年', product: '标牌', section: '商务响应', scoring_item: '售后服务' },
+  ];
+  const saved = samples.map((s) => domain.upsertParamResponse(orgId, { ...s, project_id: p4Project }, actor));
+  domain.confirmParamResponse(orgId, saved[0].id, {}, actor);
+  domain.confirmParamResponse(orgId, saved[1].id, {}, actor);
+  const matrix = domain.getResponseMatrix(orgId, { projectId: p4Project }, actor);
+  console.log(`[seed] phase4 param responses: ${saved.length} items, warnings ${matrix.warnings.length}, blocking ${matrix.blocking_warnings.length}`);
+
+  // 生成一份导出前检查报告（反映当前真实门禁状态，不人工伪造通过）
+  const chk = domain.runPreExportCheck(orgId, { projectId: p4Project }, actor);
+  console.log(`[seed] phase4 check report: ${chk.id} status=${chk.status} can_export=${chk.can_export} blocking=${chk.counts.blocking}`);
+}
+
 console.log('[seed] dashboard:', JSON.stringify(domain.dashboard(orgId, actor)));

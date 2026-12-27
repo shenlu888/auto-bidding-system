@@ -139,6 +139,20 @@ const STATE_MACHINES = Object.freeze({
     rejected: ['registered'],
     verified: [],
   },
+  // Phase 4 · 6.9：参数响应与偏离
+  param_response: {
+    draft: ['confirmed', 'disputed'],
+    disputed: ['draft', 'confirmed'],
+    confirmed: [],
+  },
+  // Phase 4 · 6.12：导出前检查报告
+  check_report: {
+    running: ['passed', 'blocked'],
+    passed: ['reviewed', 'blocked'],
+    blocked: ['rectifying', 'passed'],
+    rectifying: ['passed'],
+    reviewed: [],
+  },
 });
 
 function assertTransition(kind, from, to) {

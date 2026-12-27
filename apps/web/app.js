@@ -43,11 +43,13 @@ async function loadDashboard() {
     ['解析待办', d.parse_tasks.pending], ['解析失败', d.parse_tasks.failed], ['待确认要素', d.elements_pending],
     ['报价单', d.quotes], ['商机', d.opportunities], ['S级商机', d.opportunities_s], ['公司资料', d.company_active],
     ['递交包', d.submission_packets], ['递交回执', d.submission_receipts],
+    ['参数响应', d.param_responses], ['参数阻断', d.param_blocking], ['检查报告', d.check_reports],
   ].map(([l, n]) => `<div class="kpi"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
 }
 
 async function loadProjects() {
   const rows = await api('GET', '/projects');
+  window.__projectsCache = rows;
   document.getElementById('projectsList').innerHTML = rows.length ? rows.map((p) => `
     <div class="row"><div class="main-info"><b>${esc(p.name)}</b> <span class="meta">${esc(p.code || p.id)}</span>
       <div class="meta">状态 ${badge(p.status)} · v${p.version} · 创建 ${esc(p.created_by)}</div></div>
@@ -167,7 +169,7 @@ async function loadAudit() {
 async function refreshAll() {
   const tasks = [loadDashboard, loadProjects, loadFiles, loadParse, loadElements, loadQuotes,
     loadEstimates, loadKnowledge, loadOpportunities, loadCompany, loadSections, loadApprovals,
-    loadDelivery, loadSubmissionPackets, loadAudit];
+    loadDelivery, loadSubmissionPackets, loadParamResponses, loadCheckReports, loadAudit];
   for (const fn of tasks) {
     try { await fn(); } catch (e) { toast(`${fn.name}: ${e.message}`, true); }
   }
@@ -640,6 +642,111 @@ document.getElementById('submissionReceiptsList').addEventListener('click', asyn
   try {
     await api('POST', `/submission-receipts/${b.dataset.rcptVerify}/verify`, { decision: 'approve' });
     toast('回执复核通过并归档'); await refreshAll();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- Phase 4 · 6.9 参数响应与偏离表 ----------
+function fillProjectSelect(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const rows = (window.__projectsCache || []);
+  const prev = el.value;
+  el.innerHTML = rows.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if (prev && rows.some((p) => p.id === prev)) el.value = prev;
+}
+
+async function loadParamResponses() {
+  fillProjectSelect('respProject');
+  const dt = document.getElementById('respFilterDev').value;
+  const q = dt ? `?deviation_type=${encodeURIComponent(dt)}` : '';
+  const [rows, matrix] = await Promise.all([
+    api('GET', '/param-responses' + q), api('GET', '/response-matrix'),
+  ]);
+  const bd = matrix.by_deviation || {};
+  document.getElementById('responseMatrixBox').innerHTML = `
+    <div class="row"><div class="main-info"><b>参数响应与偏离汇总</b>
+      <div class="meta">共 ${matrix.total} 项 · 已人工确认 ${matrix.confirmed} 项 ·
+        完全响应 ${bd['完全响应'] || 0} / 正偏离 ${bd['正偏离'] || 0} / 负偏离 ${bd['负偏离'] || 0} /
+        无偏离 ${bd['无偏离'] || 0} / 待确认 ${bd['待确认'] || 0}</div>
+      <div class="note">告警 ${(matrix.warnings || []).length} 项（阻断 ${(matrix.blocking_warnings || []).length} 项）·
+        导出许可：${matrix.can_export ? '允许' : '阻断'} · ${esc(matrix.note || '')}</div></div></div>`;
+  document.getElementById('paramResponsesList').innerHTML = rows.length ? rows.map((r) => {
+    const ws = (r.warnings || []).map((w) => `${w.level_label}:${w.message}`).join('；');
+    return `<div class="row"><div class="main-info">
+      <b>${esc(r.param_name || r.param_code || '未命名参数')}</b> ${badge(r.status)}
+      <span class="badge">${esc(r.deviation_type || r.suggested_deviation || '待确认')}</span>
+      <div class="meta">要求 ${esc(r.requirement || '-')} · 响应 ${esc(r.response_value ?? '-')}${esc(r.response_unit || '')} ·
+        建议 ${esc(r.suggested_deviation || '-')} · 产品 ${esc(r.product || '-')} / 章节 ${esc(r.section || '-')} /
+        评分项 ${esc(r.scoring_item || '-')} · 依据 ${esc((r.evidence_ref && r.evidence_ref.name) || '-')}</div>
+      ${ws ? `<div class="note">告警：${esc(ws)}</div>` : ''}
+      </div><div class="act">${r.status !== 'confirmed' ? `<button data-resp-confirm="${r.id}">人工确认</button>` : ''}</div></div>`;
+  }).join('') : '<div class="empty">暂无参数响应：填写招标要求与响应值后新增</div>';
+}
+
+document.getElementById('addParamResponse').addEventListener('click', async () => {
+  const body = {
+    project_id: document.getElementById('respProject').value,
+    param_code: document.getElementById('respCode').value.trim(),
+    param_name: document.getElementById('respName').value.trim(),
+    requirement: document.getElementById('respReq').value.trim(),
+    response_value: document.getElementById('respValue').value.trim(),
+    response_unit: document.getElementById('respUnit').value.trim(),
+    product: document.getElementById('respProduct').value.trim(),
+    section: document.getElementById('respSection').value.trim(),
+    scoring_item: document.getElementById('respScoring').value.trim(),
+    evidence_id: document.getElementById('respEvidence').value.trim() || undefined,
+  };
+  if (!body.project_id || !body.param_name) return toast('请选择项目并填写参数名称', true);
+  try {
+    const r = await api('POST', '/param-responses', body);
+    toast(`已保存，系统建议偏离：${r.suggested_deviation}${r.has_blocking ? '（含阻断级告警）' : ''}`);
+    ['respCode', 'respName', 'respReq', 'respValue', 'respUnit'].forEach((id) => document.getElementById(id).value = '');
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+document.getElementById('respFilterDev').addEventListener('change', loadParamResponses);
+document.getElementById('paramResponsesList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-resp-confirm]');
+  if (!b) return;
+  try {
+    await api('POST', `/param-responses/${b.dataset.respConfirm}/confirm`, {});
+    toast('偏离类型已人工确认'); await refreshAll();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- Phase 4 · 6.12 导出前检查门禁与复核 ----------
+async function loadCheckReports() {
+  fillProjectSelect('checkProject');
+  const [rows, gate] = await Promise.all([api('GET', '/check-reports'), api('GET', '/export-gate')]);
+  document.getElementById('exportGateBox').innerHTML = `
+    <div class="row"><div class="main-info"><b>导出门禁</b> ${gate.can_export ? '<span class="badge ok">允许导出</span>' : '<span class="badge err">禁止导出</span>'}
+      <div class="note">${esc(gate.reason || '已通过检查并人工复核，可进入文件组装与导出')}</div></div></div>`;
+  document.getElementById('checkReportsList').innerHTML = rows.length ? rows.map((r) => {
+    const c = r.counts || {};
+    const findings = (r.findings || []).slice(0, 8)
+      .map((f) => `[${f.level_label}][${f.dimension}] ${f.message}`).join('；');
+    return `<div class="row"><div class="main-info"><b>${esc(r.project_name || r.project_id)}</b> ${badge(r.status)}
+      <div class="meta">阻断 ${c.blocking || 0} / 严重 ${c.major || 0} / 一般 ${c.minor || 0} / 提示 ${c.info || 0} ·
+        指纹 ${esc(String(r.report_sha256 || '').slice(0, 12))}… ·
+        ${r.review ? `复核 ${esc(r.review.decision)} by ${esc(r.review.reviewed_by)}` : '未复核'}</div>
+      ${findings ? `<div class="note">${esc(findings)}${(r.findings || []).length > 8 ? ' …' : ''}</div>` : '<div class="note">未发现问题</div>'}
+      </div><div class="act">${r.status !== 'rectifying' ? `<button data-chk-review="${r.id}" data-chk-decision="${r.can_export ? 'approve' : 'reject'}">${r.can_export ? '复核通过' : '驳回整改'}</button>` : ''}</div></div>`;
+  }).join('') : '<div class="empty">暂无检查报告：选择项目后点击「执行导出前检查」</div>';
+}
+
+document.getElementById('runCheck').addEventListener('click', async () => {
+  try {
+    const r = await api('POST', '/check-reports', { project_id: document.getElementById('checkProject').value });
+    toast(r.can_export ? '检查通过（待人工复核）' : `检查阻断：${r.counts.blocking} 项阻断级问题`, !r.can_export);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+document.getElementById('checkReportsList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-chk-review]');
+  if (!b) return;
+  try {
+    await api('POST', `/check-reports/${b.dataset.chkReview}/review`, { decision: b.dataset.chkDecision });
+    toast('复核结论已留痕'); await refreshAll();
   } catch (err) { toast(err.message, true); }
 });
 

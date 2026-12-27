@@ -60,6 +60,9 @@ class Store {
       // Phase 3 · P2：CA 授权递交包与回执
       submission_packets: {},
       submission_receipts: {},
+      // Phase 4：参数响应与偏离表 / 导出前检查报告
+      param_responses: {},
+      check_reports: {},
       audit_logs: [],
       idempotency: {},
     };

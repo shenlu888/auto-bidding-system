@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>自动投标系统 · Phase 3 · P2 CA 授权递交对接</title>
+<title>自动投标系统 · Phase 4 · 参数响应与导出前检查</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header>
-  <div class="brand">自动投标系统 <span>Phase 3 · P2 CA 授权递交对接 · 报价测算 · 决策依据 · 开标</span></div>
+  <div class="brand">自动投标系统 <span>Phase 4 · 参数响应与偏离 · 导出前检查门禁</span></div>
   <div class="who">
     <label>身份
       <select id="actor">
@@ -42,6 +42,8 @@
     <button data-tab="compile">智能编制</button>
     <button data-tab="approval">人工审批</button>
     <button data-tab="delivery" class="new">CA 授权递交与开标</button>
+    <button data-tab="response" class="new">参数响应与偏离</button>
+    <button data-tab="check" class="new">导出前检查</button>
     <button data-tab="audit">审计日志</button>
   </nav>
 
@@ -231,6 +233,38 @@
       <button id="scheduleOpening">设置开标提醒</button>
     </div>
     <div id="bidOpeningsList" class="list"></div>
+  </section>
+
+  <section id="panel-response" class="panel">
+    <div class="bar">
+      <select id="respProject"></select>
+      <input id="respCode" placeholder="参数编号" style="width:95px">
+      <input id="respName" placeholder="招标参数名称" style="width:150px">
+      <input id="respReq" placeholder="招标要求（如 ≥300 或 <=500）" style="width:180px">
+      <input id="respValue" placeholder="响应值（如 320）" style="width:110px">
+      <input id="respUnit" placeholder="单位（如 g/m²）" style="width:95px">
+      <button id="addParamResponse">新增参数响应</button>
+    </div>
+    <div class="bar">
+      <input id="respProduct" placeholder="产品（反查用）" style="width:120px">
+      <input id="respSection" placeholder="章节（反查用）" style="width:120px">
+      <input id="respScoring" placeholder="评分项（反查用）" style="width:120px">
+      <input id="respEvidence" placeholder="证明依据ID（公司资料库）" style="width:200px">
+      <select id="respFilterDev"><option value="">全部偏离类型</option><option>完全响应</option><option>正偏离</option><option>负偏离</option><option>无偏离</option><option>待确认</option></select>
+      <span class="note">系统仅给偏离建议，须人工确认；证明依据须引用公司资料库</span>
+    </div>
+    <div id="responseMatrixBox" class="list"></div>
+    <div id="paramResponsesList" class="list"></div>
+  </section>
+
+  <section id="panel-check" class="panel">
+    <div class="bar">
+      <select id="checkProject"></select>
+      <button id="runCheck">执行导出前检查</button>
+      <span class="note">12 维度 / 4 级检查；阻断级未关闭不得导出，复核不得绕过</span>
+    </div>
+    <div id="exportGateBox" class="list"></div>
+    <div id="checkReportsList" class="list"></div>
   </section>
 
   <section id="panel-audit" class="panel">

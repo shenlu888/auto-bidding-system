@@ -187,6 +187,38 @@ function buildRoutes(domain) {
   reg('POST', `${P}/submission-receipts/:id/verify`, ({ orgId, body, actor, requestId, pathname }) =>
     domain.verifySubmissionReceipt(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
 
+  // Phase 4 · 6.9 参数响应与偏离表
+  reg('POST', `${P}/param-responses`, ({ orgId, body, actor, requestId }) =>
+    domain.upsertParamResponse(orgId, body || {}, { ...actor, requestId }, requestId), true);
+  reg('PUT', `${P}/param-responses/:id`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.upsertParamResponse(orgId, { ...(body || {}), id: pathname.split('/')[4] }, { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/param-responses/:id/confirm`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.confirmParamResponse(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
+  reg('GET', `${P}/param-responses`, ({ orgId, actor, url }) =>
+    domain.listParamResponses(orgId, actor, {
+      projectId: url.searchParams.get('project_id') || undefined,
+      product: url.searchParams.get('product') || undefined,
+      section: url.searchParams.get('section') || undefined,
+      scoringItem: url.searchParams.get('scoring_item') || undefined,
+      deviationType: url.searchParams.get('deviation_type') || undefined,
+    }));
+  reg('GET', `${P}/param-responses/:id`, ({ orgId, actor, pathname }) =>
+    domain.getParamResponse(orgId, pathname.split('/')[4], actor));
+  reg('GET', `${P}/response-matrix`, ({ orgId, actor, url }) =>
+    domain.getResponseMatrix(orgId, { projectId: url.searchParams.get('project_id') || undefined }, actor));
+
+  // Phase 4 · 6.12 导出前检查门禁与复核
+  reg('POST', `${P}/check-reports`, ({ orgId, body, actor, requestId }) =>
+    domain.runPreExportCheck(orgId, body || {}, { ...actor, requestId }, requestId), true);
+  reg('GET', `${P}/check-reports`, ({ orgId, actor, url }) =>
+    domain.listCheckReports(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
+  reg('GET', `${P}/check-reports/:id`, ({ orgId, actor, pathname }) =>
+    domain.getCheckReport(orgId, pathname.split('/')[4], actor));
+  reg('POST', `${P}/check-reports/:id/review`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.reviewCheckReport(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
+  reg('GET', `${P}/export-gate`, ({ orgId, actor, url }) =>
+    domain.getExportGate(orgId, { projectId: url.searchParams.get('project_id') || undefined }, actor));
+
   // 审计日志
   reg('GET', `${P}/audit-logs`, ({ orgId, actor, url }) =>
     domain.listAudit(orgId, actor, {
