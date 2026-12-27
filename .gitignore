@@ -1,0 +1,10 @@
+Phase1_功能规格说明书.pdf
+*.docx
+*.xlsx
+*.zip
+.env
+.env.*
+node_modules/
+dist/
+coverage/
+.vscode/
