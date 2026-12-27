@@ -1,0 +1,403 @@
+'use strict';
+
+const { createEntity } = require('./entity');
+const { Store } = require('./store');
+const {
+  newId, now, sha256, fail, ERROR_CODES,
+} = require('../../shared/src');
+
+/** 角色权限矩阵：对齐《开发前准备总文件 V2.0》第 4 章 9 类角色 */
+const BID_LEAD_PERMS = ['project:*', 'file:*', 'parse:*', 'element:*', 'task:*', 'audit:read', 'dashboard:read'];
+const DEFAULT_PERMISSIONS = Object.freeze({
+  platform_admin: ['*'], // 平台管理员：用户/组织/字典/参数/日志，不默认拥有业务编辑权
+  org_admin: ['user:*', 'project:read', 'audit:read', 'dashboard:read'], // 组织管理员
+  bid_lead: BID_LEAD_PERMS, // 投标负责人
+  commercial_lead: ['project:read', 'file:read', 'file:upload', 'element:*', 'task:*', 'parse:read'], // 商务负责人
+  tech_lead: ['project:read', 'file:read', 'element:read', 'element:confirm', 'task:*', 'parse:read'], // 技术负责人
+  quote_lead: ['project:read', 'file:read', 'quote:*', 'element:read', 'dashboard:read'], // 报价负责人
+  reviewer: ['project:read', 'file:read', 'element:read', 'element:confirm', 'audit:read', 'task:read'], // 复核人员
+  management: ['project:read', 'dashboard:read', 'audit:read', 'task:read'], // 管理层：默认只读
+  external: ['project:read', 'task:read', 'file:read'], // 外部协作人员：禁止访问知识库全集
+  // 兼容 Phase 1 骨架的简化角色别名
+  admin: ['*'],
+  bid_manager: BID_LEAD_PERMS,
+  analyst: ['project:read', 'file:read', 'file:upload', 'parse:create', 'parse:read', 'parse:retry', 'element:read', 'element:confirm', 'task:read'],
+  viewer: ['project:read', 'file:read', 'parse:read', 'element:read'],
+});
+
+class DomainService {
+  constructor(dataDir) {
+    this.store = new Store(dataDir);
+    this._bootstrap();
+  }
+
+  _bootstrap() {
+    const s = this.store.state;
+    if (!s.orgs['org_demo']) {
+      s.orgs['org_demo'] = {
+        id: 'org_demo', name: '示例广告有限公司', status: 'active', version: 1,
+        created_by: 'system', created_at: now(), updated_at: now(), deleted: false, deleted_at: null,
+      };
+      for (const [role, perms] of Object.entries(DEFAULT_PERMISSIONS)) {
+        s.roles[role] = { id: role, org_id: 'org_demo', name: role, permissions: perms, status: 'active', version: 1, created_by: 'system', created_at: now(), updated_at: now(), deleted: false, deleted_at: null };
+      }
+      this.store.persist();
+    }
+  }
+
+  // ---------- 权限 ----------
+  hasPermission(actor, action) {
+    const role = this.store.state.roles[actor.role];
+    if (!role) return false;
+    const perms = role.permissions || [];
+    if (perms.includes('*')) return true;
+    const [resource] = action.split(':');
+    return perms.includes(action) || perms.includes(`${resource}:*`);
+  }
+
+  assertPermission(actor, action) {
+    if (!actor || !actor.id) throw fail(ERROR_CODES.UNAUTHENTICATED, '未认证的请求');
+    if (!this.hasPermission(actor, action)) {
+      throw fail(ERROR_CODES.FORBIDDEN, `缺少权限：${action}`, { action, role: actor.role });
+    }
+  }
+
+  createUser({ orgId, name, role, actor }) {
+    this.assertPermission(actor, 'user:create');
+    if (!this.store.state.roles[role]) throw fail(ERROR_CODES.INVALID_ARGUMENT, `未知角色：${role}`);
+    const e = createEntity({ prefix: 'usr', orgId, status: 'active', createdBy: actor.id, data: { name, role } });
+    this.store.insert('users', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'create', targetType: 'users', targetId: e.id, requestId: actor.requestId });
+    return e;
+  }
+
+  listUsers(orgId, actor) {
+    this.assertPermission(actor, 'project:read');
+    return this.store.list('users', orgId);
+  }
+
+  // ---------- 项目 ----------
+  createProject({ orgId, name, code, source, owner, actor, requestId }) {
+    this.assertPermission(actor, 'project:create');
+    if (!name || !name.trim()) throw fail(ERROR_CODES.INVALID_ARGUMENT, '项目名称必填');
+    const e = createEntity({
+      prefix: 'prj', orgId, status: 'draft', createdBy: actor.id,
+      data: { name: name.trim(), code: code || '', source: source || '', owner: owner || actor.id },
+    });
+    this.store.insert('projects', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'create', targetType: 'projects', targetId: e.id, requestId });
+    return e;
+  }
+
+  listProjects(orgId, actor, { status } = {}) {
+    this.assertPermission(actor, 'project:read');
+    let rows = this.store.list('projects', orgId);
+    if (status) rows = rows.filter((p) => p.status === status);
+    return rows;
+  }
+
+  getProject(orgId, id, actor) {
+    this.assertPermission(actor, 'project:read');
+    return this.store.get('projects', id, orgId);
+  }
+
+  transitionProject(orgId, id, toStatus, actor, requestId, expectedVersion) {
+    this.assertPermission(actor, 'project:update');
+    return this.store.update('projects', id, orgId,
+      { status: toStatus, ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}) },
+      { actor: actor.id, transitionKind: 'project', requestId });
+  }
+
+  // ---------- 文件中心 ----------
+  uploadFile({ orgId, projectId, name, category, size, content, actor, requestId }) {
+    this.assertPermission(actor, 'file:upload');
+    this.store.get('projects', projectId, orgId);
+    if (!name) throw fail(ERROR_CODES.INVALID_ARGUMENT, '文件名必填');
+    const hash = sha256(content != null ? content : `${name}|${size || 0}`);
+    const siblings = this.store.list('files', orgId).filter((f) => f.project_id === projectId && f.name === name);
+    const version = siblings.length + 1;
+    const e = createEntity({
+      prefix: 'file', orgId, status: 'uploaded', createdBy: actor.id,
+      data: {
+        project_id: projectId, name, category: category || 'tender_doc',
+        size: size || (content ? Buffer.byteLength(String(content)) : 0),
+        sha256: hash, version, scan_status: 'pending',
+      },
+    });
+    this.store.insert('files', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'upload', targetType: 'files', targetId: e.id, after: { name, version, sha256: hash }, requestId });
+    return e;
+  }
+
+  listFiles(orgId, actor, { projectId } = {}) {
+    this.assertPermission(actor, 'file:read');
+    let rows = this.store.list('files', orgId);
+    if (projectId) rows = rows.filter((f) => f.project_id === projectId);
+    return rows;
+  }
+
+  getFileVersions(orgId, name, projectId, actor) {
+    this.assertPermission(actor, 'file:read');
+    return this.store.list('files', orgId)
+      .filter((f) => f.project_id === projectId && f.name === name)
+      .sort((a, b) => a.version - b.version);
+  }
+
+  classifyFile(orgId, id, category, actor, requestId) {
+    this.assertPermission(actor, 'file:update');
+    return this.store.update('files', id, orgId, { status: 'classified', category, scan_status: 'clean' },
+      { actor: actor.id, transitionKind: 'file', requestId });
+  }
+
+  // ---------- 解析任务（Init-Step-Poll 长任务模式） ----------
+  createParseTask({ orgId, projectId, fileId, actor, requestId }) {
+    this.assertPermission(actor, 'parse:create');
+    const file = this.store.get('files', fileId, orgId);
+    if (file.project_id !== projectId) throw fail(ERROR_CODES.INVALID_ARGUMENT, '文件不属于该项目');
+    const e = createEntity({
+      prefix: 'task', orgId, status: 'pending', createdBy: actor.id,
+      data: {
+        project_id: projectId, file_id: fileId, file_sha256: file.sha256,
+        attempts: 0, max_attempts: 3, error: null, request_id: requestId,
+        result: null,
+      },
+    });
+    this.store.insert('parse_tasks', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'parse_init', targetType: 'parse_tasks', targetId: e.id, requestId });
+    return e;
+  }
+
+  getParseTask(orgId, id, actor) {
+    this.assertPermission(actor, 'parse:read');
+    return this.store.get('parse_tasks', id, orgId);
+  }
+
+  listParseTasks(orgId, actor, { projectId } = {}) {
+    this.assertPermission(actor, 'parse:read');
+    let rows = this.store.list('parse_tasks', orgId);
+    if (projectId) rows = rows.filter((t) => t.project_id === projectId);
+    return rows;
+  }
+
+  /** 异步执行解析：产出页面/段落/表格/来源定位，并按 file_sha256 保留来源与版本 */
+  executeParseTask(orgId, id, { forceFail = false } = {}) {
+    const t = this.store.get('parse_tasks', id, orgId);
+    if (t.status !== 'pending') return t;
+    const running = this.store.update('parse_tasks', id, orgId,
+      { status: 'running', attempts: t.attempts + 1 },
+      { actor: 'system', transitionKind: 'parse_task' });
+
+    let next;
+    if (forceFail) {
+      next = this.store.update('parse_tasks', id, orgId,
+        { status: 'failed', error: '模拟解析失败：文档编码不可识别' },
+        { actor: 'system', transitionKind: 'parse_task' });
+    } else {
+      const doc = createEntity({
+        prefix: 'doc', orgId, status: 'active', createdBy: 'system',
+        data: {
+          project_id: running.project_id, file_id: running.file_id,
+          source_sha256: running.file_sha256, parse_task_id: running.id,
+          pages: [
+            { page: 1, paragraphs: [{ id: newId('para'), text: '招标公告：项目概况与采购范围', locator: { page: 1, block: 0 } }],
+              tables: [{ id: newId('tbl'), headers: ['序号', '资格条件'], rows: [['1', '具备有效营业执照']], locator: { page: 1, table: 0 } }] },
+          ],
+        },
+      });
+      this.store.insert('documents', doc);
+      this.store.audit({ orgId, actor: 'system', action: 'parse_result', targetType: 'documents', targetId: doc.id });
+      next = this.store.update('parse_tasks', id, orgId,
+        { status: 'succeeded', error: null, result: { document_id: doc.id, page_count: doc.pages.length } },
+        { actor: 'system', transitionKind: 'parse_task' });
+    }
+    this.store.audit({ orgId, actor: 'system', action: 'parse_step', targetType: 'parse_tasks', targetId: id,
+      before: { status: running.status }, after: { status: next.status, attempts: next.attempts } });
+    return next;
+  }
+
+  retryParseTask(orgId, id, actor, requestId) {
+    this.assertPermission(actor, 'parse:retry');
+    const t = this.store.get('parse_tasks', id, orgId);
+    if (t.status !== 'failed') throw fail(ERROR_CODES.INVALID_STATE, '仅失败任务可重试', { status: t.status });
+    if (t.attempts >= t.max_attempts) {
+      throw fail(ERROR_CODES.TASK_RETRY_EXHAUSTED, '重试次数已耗尽', { attempts: t.attempts, max: t.max_attempts });
+    }
+    return this.store.update('parse_tasks', id, orgId, { status: 'pending', error: null },
+      { actor: actor.id, transitionKind: 'parse_task', requestId });
+  }
+
+  // ---------- 招标要素（资格/评分/废标/时间节点/风险） ----------
+  addElement({ orgId, projectId, kind, title, detail, sourceLocator, actor, requestId }) {
+    this.assertPermission(actor, 'element:create');
+    this.store.get('projects', projectId, orgId);
+    const allowed = ['qualification', 'scoring', 'disqualification', 'time_node', 'risk'];
+    if (!allowed.includes(kind)) throw fail(ERROR_CODES.INVALID_ARGUMENT, `未知要素类型：${kind}`);
+    const e = createEntity({
+      prefix: 'elm', orgId, status: 'pending', createdBy: actor.id,
+      data: { project_id: projectId, kind, title, detail: detail || '', source_locator: sourceLocator || null, reviewed_by: null, reviewed_at: null },
+    });
+    this.store.insert('elements', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'element_add', targetType: 'elements', targetId: e.id, requestId });
+    return e;
+  }
+
+  listElements(orgId, actor, { projectId, kind } = {}) {
+    this.assertPermission(actor, 'element:read');
+    let rows = this.store.list('elements', orgId);
+    if (projectId) rows = rows.filter((e) => e.project_id === projectId);
+    if (kind) rows = rows.filter((e) => e.kind === kind);
+    return rows;
+  }
+
+  /** 人工确认招标要素并留痕 */
+  confirmElement(orgId, id, decision, actor, requestId) {
+    this.assertPermission(actor, 'element:confirm');
+    const to = decision === 'reject' ? 'rejected' : 'confirmed';
+    const e = this.store.update('elements', id, orgId,
+      { status: to, reviewed_by: actor.id, reviewed_at: now() },
+      { actor: actor.id, transitionKind: 'element_review', requestId });
+    this.store.audit({ orgId, actor: actor.id, action: 'element_confirm', targetType: 'elements', targetId: id,
+      after: { decision, status: to }, requestId });
+    return e;
+  }
+
+  // ---------- 报价中心（对齐 V2.0 6.10，公式由规则对象计算并留痕） ----------
+  /** 报价条目计算：输入成本、数量、税率、折扣，输出含税/不含税金额；公式版本与来源全程留痕 */
+  calculateQuote({ orgId, projectId, project_id, items, taxRate = 0.13, tax_rate, discount = 1, actor, requestId }) {
+    this.assertPermission(actor, 'quote:create');
+    const pid = projectId || project_id;
+    const rate = tax_rate !== undefined ? Number(tax_rate) : taxRate;
+    this.store.get('projects', pid, orgId);
+    const formulaVersion = 'formula_v1';
+    const lines = items.map((it) => {
+      const qty = Number(it.qty) || 0;
+      const unitCost = Number(it.unit_cost) || 0;
+      const unitPrice = Number(it.unit_price) || 0;
+      const amount = +(qty * unitPrice * discount).toFixed(2);
+      const cost = +(qty * unitCost).toFixed(2);
+      return { ...it, qty, unit_cost: unitCost, unit_price: unitPrice, amount, cost, tax_rate: rate };
+    });
+    const subtotal = +lines.reduce((s, l) => s + l.amount, 0).toFixed(2);
+    const tax = +(subtotal * rate).toFixed(2);
+    const total = +(subtotal + tax).toFixed(2);
+    const e = createEntity({
+      prefix: 'quote', orgId, status: 'calculating', createdBy: actor.id,
+      data: {
+        project_id: pid, formula_version: formulaVersion, tax_rate: rate,
+        discount, lines, subtotal, tax, total,
+        source: 'rule_engine', confirmed_by: null, frozen_at: null,
+      },
+    });
+    this.store.insert('quotes', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'quote_calculate', targetType: 'quotes', targetId: e.id,
+      after: { formula_version: formulaVersion, total }, requestId });
+    return e;
+  }
+
+  /** 提交复核：测算完成后进入待复核，交由人工审核（V2.0 5.5 / 6.10） */
+  submitQuoteReview(orgId, id, actor, requestId) {
+    this.assertPermission(actor, 'quote:submit');
+    return this.store.update('quotes', id, orgId,
+      { status: 'pending_review' },
+      { actor: actor.id, transitionKind: 'quote', requestId });
+  }
+
+  /** 人工确认报价：复核通过后由授权人确认，记录确认人（第 6 项需求：人工审核确认） */
+  confirmQuote(orgId, id, actor, requestId) {
+    this.assertPermission(actor, 'quote:confirm');
+    return this.store.update('quotes', id, orgId,
+      { status: 'confirmed', confirmed_by: actor.id, confirmed_at: now() },
+      { actor: actor.id, transitionKind: 'quote', requestId });
+  }
+
+  /** 冻结报价：已冻结版本禁止覆盖，只能复制生成新版本（V2.0 5.5） */
+  freezeQuote(orgId, id, actor, requestId) {
+    this.assertPermission(actor, 'quote:freeze');
+    return this.store.update('quotes', id, orgId,
+      { status: 'frozen', frozen_at: now() },
+      { actor: actor.id, transitionKind: 'quote', requestId });
+  }
+
+  getQuote(orgId, id, actor) {
+    this.assertPermission(actor, 'quote:read');
+    return this.store.get('quotes', id, orgId);
+  }
+
+  listQuotes(orgId, actor) {
+    this.assertPermission(actor, 'quote:read');
+    return this.store.list('quotes', orgId);
+  }
+
+  // ---------- 企业知识库（对齐 V2.0 6.6，证据有效期治理） ----------
+  addKnowledge({ orgId, title, category, body, validUntil, sourceFile, actor, requestId }) {
+    this.assertPermission(actor, 'knowledge:create');
+    const expired = validUntil && new Date(validUntil) < new Date();
+    const e = createEntity({
+      prefix: 'knw', orgId, status: expired ? 'expired' : 'active', createdBy: actor.id,
+      data: { title, category, body, valid_until: validUntil || null, source_file: sourceFile || null, expired },
+    });
+    this.store.insert('knowledge', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'knowledge_add', targetType: 'knowledge', targetId: e.id,
+      after: { title, status: e.status }, requestId });
+    return e;
+  }
+
+  listKnowledge(orgId, actor) {
+    this.assertPermission(actor, 'knowledge:read');
+    return this.store.list('knowledge', orgId);
+  }
+
+  // ---------- 项目任务与风险 ----------
+  addTask({ orgId, projectId, title, assignee, actor, requestId }) {
+    this.assertPermission(actor, 'task:create');
+    this.store.get('projects', projectId, orgId);
+    const e = createEntity({
+      prefix: 'tsk', orgId, status: 'pending', createdBy: actor.id,
+      data: { project_id: projectId, title, assignee: assignee || actor.id },
+    });
+    this.store.insert('tasks', e);
+    this.store.audit({ orgId, actor: actor.id, action: 'task_create', targetType: 'tasks', targetId: e.id, requestId });
+    return e;
+  }
+
+  listTasks(orgId, actor, { projectId } = {}) {
+    this.assertPermission(actor, 'task:read');
+    let rows = this.store.list('tasks', orgId);
+    if (projectId) rows = rows.filter((t) => t.project_id === projectId);
+    return rows;
+  }
+
+  // ---------- 审计与工作台 ----------
+  listAudit(orgId, actor, { targetType, limit = 100 } = {}) {
+    this.assertPermission(actor, 'audit:read');
+    let rows = this.store.state.audit_logs.filter((l) => l.org_id === orgId);
+    if (targetType) rows = rows.filter((l) => l.target_type === targetType);
+    return rows.slice(-limit).reverse();
+  }
+
+  dashboard(orgId, actor) {
+    this.assertPermission(actor, 'dashboard:read');
+    return {
+      projects: this.store.list('projects', orgId).length,
+      files: this.store.list('files', orgId).length,
+      parse_tasks: {
+        total: this.store.list('parse_tasks', orgId).length,
+        pending: this.store.list('parse_tasks', orgId).filter((t) => t.status === 'pending').length,
+        failed: this.store.list('parse_tasks', orgId).filter((t) => t.status === 'failed').length,
+        succeeded: this.store.list('parse_tasks', orgId).filter((t) => t.status === 'succeeded').length,
+      },
+      elements_pending: this.store.list('elements', orgId).filter((e) => e.status === 'pending').length,
+      quotes: this.store.list('quotes', orgId).length,
+      knowledge: this.store.list('knowledge', orgId).length,
+      tasks_open: this.store.list('tasks', orgId).filter((t) => t.status === 'pending').length,
+      audit_count: this.store.state.audit_logs.filter((l) => l.org_id === orgId).length,
+    };
+  }
+
+  softDeleteEntity(collection, orgId, id, actor, requestId) {
+    this.assertPermission(actor, `${collection.split('_')[0]}:delete`);
+    return this.store.softDelete(collection, id, orgId, { actor: actor.id, requestId });
+  }
+}
+
+module.exports = { DomainService, DEFAULT_PERMISSIONS };

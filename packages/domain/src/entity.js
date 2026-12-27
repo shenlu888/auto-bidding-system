@@ -1,0 +1,88 @@
+'use strict';
+
+const { newId, now, fail, ERROR_CODES } = require('../../shared/src');
+
+/**
+ * 工程约定：所有实体必须有 ID、组织、状态、版本、创建人、更新时间。
+ * 删除采用逻辑删除：deleted=true + deleted_at，禁止物理删除。
+ */
+function createEntity({ prefix, orgId, status, createdBy, data = {} }) {
+  const ts = now();
+  return {
+    id: newId(prefix),
+    org_id: orgId,
+    status,
+    version: 1,
+    created_by: createdBy,
+    created_at: ts,
+    updated_at: ts,
+    updated_by: createdBy,
+    deleted: false,
+    deleted_at: null,
+    ...data,
+  };
+}
+
+/** 状态机定义：对齐《开发前准备总文件 V2.0》第 5.2-5.5 节 */
+const STATE_MACHINES = Object.freeze({
+  // 项目状态：草稿、待评估、评估中、已立项、编制中、待复核、整改中、待最终确认、已冻结、已导出、已归档、已取消
+  project: {
+    draft: ['pending_eval', 'cancelled'],
+    pending_eval: ['evaluating', 'cancelled'],
+    evaluating: ['approved', 'cancelled'],
+    approved: ['compiling', 'cancelled'],
+    compiling: ['pending_review', 'cancelled'],
+    pending_review: ['rectifying', 'pending_final'],
+    rectifying: ['pending_review'],
+    pending_final: ['frozen', 'rectifying'],
+    frozen: ['exported'],
+    exported: ['archived'],
+    archived: [],
+    cancelled: [],
+  },
+  // 解析任务：Init-Step-Poll 长任务
+  parse_task: {
+    pending: ['running', 'cancelled'],
+    running: ['succeeded', 'failed'],
+    failed: ['pending'], // 失败可重试
+    succeeded: [],
+    cancelled: [],
+  },
+  // 文件状态：上传中、待扫描、扫描通过、解析中、解析完成、解析异常、人工校正、已确认、已作废
+  file: {
+    uploaded: ['scanning', 'classified'],
+    scanning: ['classified', 'quarantined'],
+    classified: ['parsing', 'confirmed'],
+    parsing: ['parsed', 'parse_failed'],
+    parse_failed: ['manual_correction', 'parsing'],
+    manual_correction: ['confirmed'],
+    parsed: ['confirmed'],
+    confirmed: [],
+    quarantined: [],
+  },
+  // 报价状态：未建立、测算中、待复核、复核退回、已确认、已冻结、已解冻、已作废
+  quote: {
+    none: ['calculating'],
+    calculating: ['pending_review'],
+    pending_review: ['review_rejected', 'confirmed'],
+    review_rejected: ['calculating'],
+    confirmed: ['frozen'],
+    frozen: ['unfrozen'],
+    unfrozen: ['calculating'],
+  },
+  // 招标要素人工确认
+  element_review: {
+    pending: ['confirmed', 'rejected'],
+    rejected: ['pending'],
+    confirmed: [],
+  },
+});
+
+function assertTransition(kind, from, to) {
+  const allowed = (STATE_MACHINES[kind] || {})[from] || [];
+  if (!allowed.includes(to)) {
+    throw fail(ERROR_CODES.INVALID_STATE, `非法状态流转：${kind} ${from} -> ${to}`, { from, to, allowed });
+  }
+}
+
+module.exports = { createEntity, STATE_MACHINES, assertTransition };

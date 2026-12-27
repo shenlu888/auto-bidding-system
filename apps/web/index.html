@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>自动投标系统 · Phase 1 工作台</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <div class="brand">自动投标系统 <span>Phase 1 · 基础平台</span></div>
+  <div class="who">
+    <label>身份
+      <select id="actor">
+        <option value="admin|admin">管理员 (admin)</option>
+        <option value="usr_manager|bid_manager">投标经理 (bid_manager)</option>
+        <option value="usr_analyst|analyst">解析专员 (analyst)</option>
+        <option value="usr_quote|quote_lead">报价负责人 (quote_lead)</option>
+        <option value="usr_viewer|viewer">只读 (viewer)</option>
+      </select>
+    </label>
+    <span class="org">组织：org_demo</span>
+  </div>
+</header>
+<main>
+  <section class="kpis" id="kpis">加载中…</section>
+  <nav class="tabs" id="tabs">
+    <button data-tab="projects" class="active">项目</button>
+    <button data-tab="files">文件中心</button>
+    <button data-tab="parse">解析任务</button>
+    <button data-tab="elements">招标要素</button>
+    <button data-tab="quotes">报价中心</button>
+    <button data-tab="knowledge">企业知识库</button>
+    <button data-tab="audit">审计日志</button>
+  </nav>
+
+  <section id="panel-projects" class="panel active">
+    <div class="bar"><input id="newProjectName" placeholder="项目名称"><button id="addProject">新建项目</button></div>
+    <div id="projectsList" class="list"></div>
+  </section>
+
+  <section id="panel-files" class="panel">
+    <div class="bar">
+      <select id="fileProject"></select>
+      <input id="newFileName" placeholder="文件名（如 招标文件.pdf）">
+      <select id="fileCategory"><option value="tender_doc">招标文件</option><option value="qualification">资格证明</option><option value="contract">合同</option></select>
+      <button id="uploadFile">上传文件</button>
+    </div>
+    <div id="filesList" class="list"></div>
+  </section>
+
+  <section id="panel-parse" class="panel">
+    <div class="bar">
+      <select id="parseFile"></select>
+      <button id="startParse">创建解析任务</button>
+      <button id="startParseFail" class="sub">模拟失败</button>
+    </div>
+    <div id="parseList" class="list"></div>
+  </section>
+
+  <section id="panel-elements" class="panel">
+    <div class="bar">
+      <select id="elemKind">
+        <option value="qualification">资格条件</option>
+        <option value="scoring">评分项</option>
+        <option value="disqualification">废标项</option>
+        <option value="time_node">时间节点</option>
+        <option value="risk">风险清单</option>
+      </select>
+      <input id="elemTitle" placeholder="要素标题">
+      <button id="addElement">添加要素</button>
+    </div>
+    <div id="elementsList" class="list"></div>
+  </section>
+
+  <section id="panel-quotes" class="panel">
+    <div class="bar">
+      <input id="quoteItem" placeholder="品名（如 条幅）">
+      <input id="quoteQty" type="number" placeholder="数量" value="10" style="width:80px">
+      <input id="quoteCost" type="number" placeholder="单位成本" value="30" style="width:100px">
+      <input id="quotePrice" type="number" placeholder="单价" value="50" style="width:90px">
+      <button id="calcQuote">规则测算</button>
+    </div>
+    <div id="quotesList" class="list"></div>
+  </section>
+
+  <section id="panel-knowledge" class="panel">
+    <div class="bar">
+      <input id="knwTitle" placeholder="知识标题（如 营业执照）">
+      <select id="knwCategory"><option value="cert">资质证照</option><option value="performance">业绩证明</option><option value="price">历史单价</option><option value="craft">工艺资料</option></select>
+      <input id="knwValid" type="date" title="有效期至">
+      <button id="addKnowledge">入库</button>
+    </div>
+    <div id="knowledgeList" class="list"></div>
+  </section>
+
+  <section id="panel-audit" class="panel">
+    <div class="bar"><button id="refreshAudit">刷新审计日志</button></div>
+    <div id="auditList" class="list"></div>
+  </section>
+</main>
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
