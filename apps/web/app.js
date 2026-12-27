@@ -36,15 +36,95 @@ function badge(status) {
   return `<span class="badge ${cls}">${esc(status)}</span>`;
 }
 
+// ---------- 侧栏导航与直达交互 ----------
+const NAV_LABELS = {
+  home: '总览与待办', radar: '商机雷达', decision: '决策依据', projects: '项目管理',
+  files: '文件中心', parse: '解析任务', elements: '招标要素', company: '公司资料库',
+  knowledge: '企业知识库', estimate: '报价测算器', quotes: '报价中心', compile: '智能编制',
+  approval: '人工审批', response: '参数响应与偏离', check: '导出前检查',
+  delivery: 'CA 递交与开标', audit: '审计日志',
+};
+
+function goTab(tab, focusId) {
+  const btn = document.querySelector(`#sideNav button[data-nav="${tab}"]`);
+  if (!btn) return;
+  document.querySelectorAll('#sideNav button').forEach((x) => x.classList.toggle('active', x === btn));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + tab));
+  document.getElementById('crumb').textContent = NAV_LABELS[tab] || btn.textContent.trim();
+  if (window.innerWidth <= 720) document.getElementById('app').classList.add('collapsed');
+  if (focusId) setTimeout(() => {
+    const el = document.getElementById(focusId);
+    if (el) el.focus();
+  }, 60);
+}
+
+function syncProjectSelects(pid) {
+  if (!pid) return;
+  ['globalProject', 'fileProject', 'respProject', 'checkProject'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && Array.from(el.options).some((o) => o.value === pid)) el.value = pid;
+  });
+  currentProject = pid;
+}
+
+function setCurrentProject(pid) {
+  syncProjectSelects(pid);
+  loadFiles().catch((e) => toast(`loadFiles: ${e.message}`, true));
+}
+
+function renderHome(d) {
+  const kpis = [
+    ['项目', d.projects, 'projects'], ['文件', d.files, 'files'],
+    ['待确认要素', d.elements_pending, 'elements', d.elements_pending ? 'warn' : ''],
+    ['报价单', d.quotes, 'quotes'], ['商机', d.opportunities, 'radar'],
+    ['递交包', d.submission_packets, 'delivery'],
+    ['参数阻断', d.param_blocking, 'response', d.param_blocking ? 'alert' : ''],
+    ['检查报告', d.check_reports, 'check'],
+  ];
+  document.getElementById('kpis').innerHTML = kpis.map(([l, n, go, cls]) =>
+    `<div class="kpi ${cls || ''}" data-go="${go}" title="点击进入${NAV_LABELS[go] || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
+
+  const todos = [
+    ['待确认招标要素', d.elements_pending, 'elements', 'amber', '人工确认'],
+    ['解析失败任务', d.parse_tasks.failed, 'parse', 'red', '重试解析'],
+    ['解析待办任务', d.parse_tasks.pending, 'parse', 'teal', '查看进度'],
+    ['参数阻断级告警', d.param_blocking, 'response', 'red', '整改确认'],
+    ['导出前检查报告', d.check_reports, 'check', 'amber', '复核处理'],
+    ['CA 递交包', d.submission_packets, 'delivery', 'teal', '递交归档'],
+    ['S 级商机', d.opportunities_s, 'radar', '', '评估跟进'],
+  ];
+  document.getElementById('todoBox').innerHTML = todos.map(([t, n, go, dot, act]) =>
+    `<div class="todo-item ${n ? '' : 'zero'}" data-go="${go}"><span class="dot ${dot}"></span>` +
+    `<span class="t">${t}</span><span class="num">${n} 项</span><span class="note">${act}</span><span class="arrow">›</span></div>`).join('');
+
+  const quicks = [
+    ['＋', '新建项目', 'projects', 'newProjectName'],
+    ['◎', '采集商机评分', 'radar', 'oppTitle'],
+    ['∑', '商务报价测算', 'estimate', 'estName'],
+    ['✎', '生成章节草稿', 'compile', 'chapterTitle'],
+    ['⛨', '执行导出前检查', 'check'],
+    ['➤', '检查递交门禁', 'delivery', null, 'checkReadiness'],
+    ['✓', '人工审批流', 'approval'],
+    ['▤', '参数响应录入', 'response', 'respName'],
+  ];
+  document.getElementById('quickBox').innerHTML = quicks.map(([qi, label, go, focus, act]) =>
+    `<button class="quick-btn" data-go="${go}" ${focus ? `data-focus="${focus}"` : ''} ${act ? `data-act="${act}"` : ''}><span class="qi">${qi}</span>${label}</button>`).join('');
+
+  const pipe = [
+    ['01', '商机准入', '雷达采集 · 评分分级', 'radar'],
+    ['02', '项目资料', '文件 · 解析 · 招标要素', 'projects'],
+    ['03', '报价决策', '测算 · 决策依据卡片', 'estimate'],
+    ['04', '编制审批', '章节编制 · 5 级审批', 'compile'],
+    ['05', '参数门禁', '偏离表 · 导出前检查', 'response'],
+    ['06', '递交开标', 'CA 递交 · 唱标对照', 'delivery'],
+  ];
+  document.getElementById('pipelineBox').innerHTML = pipe.map(([idx, nm, ds, go]) =>
+    `<div class="pipe-step" data-go="${go}"><div class="idx">STAGE ${idx}</div><div class="nm">${nm}</div><div class="ds">${ds}</div></div>`).join('');
+}
+
 async function loadDashboard() {
   const d = await api('GET', '/dashboard');
-  document.getElementById('kpis').innerHTML = [
-    ['项目', d.projects], ['文件', d.files], ['解析成功', d.parse_tasks.succeeded],
-    ['解析待办', d.parse_tasks.pending], ['解析失败', d.parse_tasks.failed], ['待确认要素', d.elements_pending],
-    ['报价单', d.quotes], ['商机', d.opportunities], ['S级商机', d.opportunities_s], ['公司资料', d.company_active],
-    ['递交包', d.submission_packets], ['递交回执', d.submission_receipts],
-    ['参数响应', d.param_responses], ['参数阻断', d.param_blocking], ['检查报告', d.check_reports],
-  ].map(([l, n]) => `<div class="kpi"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
+  renderHome(d);
 }
 
 async function loadProjects() {
@@ -58,10 +138,13 @@ async function loadProjects() {
         <button data-act="compiling" data-id="${p.id}">编制中</button>
       </div></div>`).join('') : '<div class="empty">暂无项目，请在上方新建</div>';
   const sel = document.getElementById('fileProject');
-  const prev = currentProject || sel.value;
-  sel.innerHTML = rows.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-  if (prev && rows.some((p) => p.id === prev)) sel.value = prev;
-  currentProject = sel.value;
+  const gp = document.getElementById('globalProject');
+  const prev = currentProject || sel.value || gp.value;
+  const opts = rows.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  sel.innerHTML = opts;
+  gp.innerHTML = opts;
+  if (prev && rows.some((p) => p.id === prev)) { sel.value = prev; gp.value = prev; }
+  syncProjectSelects(gp.value || sel.value);
 }
 
 async function loadFiles() {
@@ -180,12 +263,25 @@ document.getElementById('actor').addEventListener('change', (e) => {
   refreshAll();
 });
 
-document.getElementById('tabs').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-tab]');
-  if (!b) return;
-  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
-  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + b.dataset.tab));
+document.getElementById('sideNav').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-nav]');
+  if (b) goTab(b.dataset.nav);
 });
+
+document.querySelector('main').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-go]');
+  if (!el) return;
+  goTab(el.dataset.go, el.dataset.focus || undefined);
+  if (el.dataset.act === 'checkReadiness') {
+    setTimeout(() => document.getElementById('checkReadiness').click(), 80);
+  }
+});
+
+document.getElementById('toggleSide').addEventListener('click', () => {
+  document.getElementById('app').classList.toggle('collapsed');
+});
+document.getElementById('quickRefresh').addEventListener('click', () => refreshAll());
+document.getElementById('globalProject').addEventListener('change', (e) => setCurrentProject(e.target.value));
 
 document.getElementById('addProject').addEventListener('click', async () => {
   const name = document.getElementById('newProjectName').value.trim();
@@ -201,7 +297,7 @@ document.getElementById('projectsList').addEventListener('click', async (e) => {
   catch (err) { toast(err.message, true); }
 });
 
-document.getElementById('fileProject').addEventListener('change', loadFiles);
+document.getElementById('fileProject').addEventListener('change', (e) => setCurrentProject(e.target.value));
 
 document.getElementById('uploadFile').addEventListener('click', async () => {
   const name = document.getElementById('newFileName').value.trim();
@@ -653,6 +749,7 @@ function fillProjectSelect(id) {
   const prev = el.value;
   el.innerHTML = rows.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
   if (prev && rows.some((p) => p.id === prev)) el.value = prev;
+  if (currentProject && rows.some((p) => p.id === currentProject)) el.value = currentProject;
 }
 
 async function loadParamResponses() {

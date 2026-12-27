@@ -3,275 +3,346 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>自动投标系统 · Phase 4 · 参数响应与导出前检查</title>
+<title>自动投标系统 · 智能投标工作台</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header>
-  <div class="brand">自动投标系统 <span>Phase 4 · 参数响应与偏离 · 导出前检查门禁</span></div>
-  <div class="who">
-    <label>身份
-      <select id="actor">
-        <option value="admin|admin">管理员 (admin)</option>
-        <option value="usr_manager|bid_manager">投标经理 (bid_manager)</option>
-        <option value="usr_analyst|analyst">解析专员 (analyst)</option>
-        <option value="usr_quote|quote_lead">报价负责人 (quote_lead)</option>
-        <option value="usr_commercial|commercial_lead">商务负责人 (commercial_lead)</option>
-        <option value="usr_tech|tech_lead">技术负责人 (tech_lead)</option>
-        <option value="usr_reviewer|reviewer">复核人员 (reviewer)</option>
-        <option value="usr_mgmt|management">管理层 (management)</option>
-        <option value="usr_viewer|viewer">只读 (viewer)</option>
-      </select>
-    </label>
-    <span class="org">组织：org_demo</span>
+<div class="app" id="app">
+  <!-- ========== 左侧侧栏导航 ========== -->
+  <aside class="sidebar" id="sidebar">
+    <div class="side-brand">
+      <div class="logo">标</div>
+      <div class="side-title"><b>自动投标系统</b><small>智能投标工作台 · Phase 4</small></div>
+    </div>
+
+    <div class="side-project">
+      <div class="side-project-hd"><span>当前项目</span><span class="proj-tip">全局生效</span></div>
+      <select id="globalProject" title="全局项目选择，切换后所有模块同步联动"></select>
+    </div>
+
+    <nav class="side-nav" id="sideNav">
+      <div class="nav-group">
+        <div class="nav-group-title">工作台</div>
+        <button data-nav="home" class="active"><span class="ni">◈</span>总览与待办</button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">商机决策</div>
+        <button data-nav="radar"><span class="ni">◎</span>商机雷达</button>
+        <button data-nav="decision"><span class="ni">◧</span>决策依据</button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">项目资料</div>
+        <button data-nav="projects"><span class="ni">▤</span>项目管理</button>
+        <button data-nav="files"><span class="ni">▥</span>文件中心</button>
+        <button data-nav="parse"><span class="ni">⟳</span>解析任务</button>
+        <button data-nav="elements"><span class="ni">☑</span>招标要素</button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">企业资产</div>
+        <button data-nav="company"><span class="ni">▦</span>公司资料库</button>
+        <button data-nav="knowledge"><span class="ni">▣</span>企业知识库</button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">报价编制</div>
+        <button data-nav="estimate" class="new"><span class="ni">∑</span>报价测算器</button>
+        <button data-nav="quotes"><span class="ni">¥</span>报价中心</button>
+        <button data-nav="compile"><span class="ni">✎</span>智能编制</button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">审批递交</div>
+        <button data-nav="approval"><span class="ni">✓</span>人工审批</button>
+        <button data-nav="response" class="new"><span class="ni">▤</span>参数响应与偏离</button>
+        <button data-nav="check" class="new"><span class="ni">⛨</span>导出前检查</button>
+        <button data-nav="delivery" class="new"><span class="ni">➤</span>CA 递交与开标</button>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-title">系统</div>
+        <button data-nav="audit"><span class="ni">≡</span>审计日志</button>
+      </div>
+    </nav>
+
+    <div class="side-foot">合规红线 · CA 介质不云端托管</div>
+  </aside>
+
+  <!-- ========== 右侧主区 ========== -->
+  <div class="main-wrap">
+    <header class="topbar">
+      <button class="icon-btn" id="toggleSide" title="收起/展开侧栏">☰</button>
+      <div class="crumb" id="crumb">总览与待办</div>
+      <div class="who">
+        <button id="quickRefresh" class="ghost" title="刷新全部数据">↻ 刷新</button>
+        <label>身份
+          <select id="actor">
+            <option value="admin|admin">管理员 (admin)</option>
+            <option value="usr_manager|bid_manager">投标经理 (bid_manager)</option>
+            <option value="usr_analyst|analyst">解析专员 (analyst)</option>
+            <option value="usr_quote|quote_lead">报价负责人 (quote_lead)</option>
+            <option value="usr_commercial|commercial_lead">商务负责人 (commercial_lead)</option>
+            <option value="usr_tech|tech_lead">技术负责人 (tech_lead)</option>
+            <option value="usr_reviewer|reviewer">复核人员 (reviewer)</option>
+            <option value="usr_mgmt|management">管理层 (management)</option>
+            <option value="usr_viewer|viewer">只读 (viewer)</option>
+          </select>
+        </label>
+        <span class="org">org_demo</span>
+      </div>
+    </header>
+
+    <main>
+      <!-- ===== 工作台总览 ===== -->
+      <section id="panel-home" class="panel active">
+        <div class="kpis" id="kpis">加载中…</div>
+
+        <div class="home-grid">
+          <div class="home-card">
+            <div class="home-card-hd"><b>待办直达</b><span class="hd-sub">点击直达处理</span></div>
+            <div id="todoBox" class="todo-list"></div>
+          </div>
+          <div class="home-card">
+            <div class="home-card-hd"><b>常用快捷操作</b><span class="hd-sub">一步到位</span></div>
+            <div id="quickBox" class="quick-grid"></div>
+          </div>
+        </div>
+
+        <div class="pipeline-wrap">
+          <div class="home-card-hd"><b>投标全流程 · 阶段直达</b><span class="hd-sub">按业务链路一键进入</span></div>
+          <div id="pipelineBox" class="pipeline"></div>
+        </div>
+      </section>
+
+      <section id="panel-projects" class="panel">
+        <div class="bar"><input id="newProjectName" placeholder="项目名称"><button id="addProject">新建项目</button></div>
+        <div id="projectsList" class="list"></div>
+      </section>
+
+      <section id="panel-files" class="panel">
+        <div class="bar">
+          <select id="fileProject"></select>
+          <input id="newFileName" placeholder="文件名（如 招标文件.pdf）">
+          <select id="fileCategory"><option value="tender_doc">招标文件</option><option value="qualification">资格证明</option><option value="contract">合同</option></select>
+          <button id="uploadFile">上传文件</button>
+        </div>
+        <div id="filesList" class="list"></div>
+      </section>
+
+      <section id="panel-parse" class="panel">
+        <div class="bar">
+          <select id="parseFile"></select>
+          <button id="startParse">创建解析任务</button>
+          <button id="startParseFail" class="sub">模拟失败</button>
+        </div>
+        <div id="parseList" class="list"></div>
+      </section>
+
+      <section id="panel-elements" class="panel">
+        <div class="bar">
+          <select id="elemKind">
+            <option value="qualification">资格条件</option>
+            <option value="scoring">评分项</option>
+            <option value="disqualification">废标项</option>
+            <option value="time_node">时间节点</option>
+            <option value="risk">风险清单</option>
+          </select>
+          <input id="elemTitle" placeholder="要素标题">
+          <button id="addElement">添加要素</button>
+        </div>
+        <div id="elementsList" class="list"></div>
+      </section>
+
+      <section id="panel-quotes" class="panel">
+        <div class="bar">
+          <input id="quoteItem" placeholder="品名（如 条幅）">
+          <input id="quoteQty" type="number" placeholder="数量" value="10" style="width:80px">
+          <input id="quoteCost" type="number" placeholder="单位成本" value="30" style="width:100px">
+          <input id="quotePrice" type="number" placeholder="单价" value="50" style="width:90px">
+          <button id="calcQuote">规则测算</button>
+        </div>
+        <div id="quotesList" class="list"></div>
+      </section>
+
+      <section id="panel-estimate" class="panel">
+        <div class="bar">
+          <select id="estMode"><option value="unit_margin">成本毛利率模式</option><option value="framework_discount">年度框架下浮率模式</option></select>
+          <input id="estName" placeholder="物料/品类（如 喷绘布）">
+          <input id="estSpec" placeholder="规格工艺（如 520g）" style="width:120px">
+          <input id="estQty" type="number" placeholder="数量" value="10" style="width:70px">
+          <input id="estUnit" placeholder="单位" value="平方米" style="width:80px">
+          <input id="estCost" type="number" placeholder="单位成本" value="18" style="width:90px">
+          <input id="estMargin" type="number" placeholder="目标毛利率" value="0.3" style="width:95px" title="目标毛利率，如 0.3">
+          <input id="estDiscount" type="number" placeholder="框架折扣率" value="0.95" style="width:95px" title="框架折扣率，如 0.95">
+          <input id="estUnitLimit" type="number" placeholder="单价限价(可选)" style="width:105px">
+          <input id="estBudget" type="number" placeholder="总预算(可选)" style="width:105px">
+          <button id="runEstimate">按规则测算</button>
+        </div>
+        <div class="bar">
+          <span class="note">自动附加费（可选）</span>
+          <input id="estInstallRate" type="number" placeholder="安装费率" style="width:100px">
+          <input id="estDeliveryRate" type="number" placeholder="配送费率" style="width:100px">
+          <input id="estSamplingFee" type="number" placeholder="打样费(元)" style="width:100px">
+          <span class="note">S 半自动测算 → H 授权人定稿 → 进入审批流第 2 步；来源与公式版本全程留痕</span>
+        </div>
+        <div id="estimateList" class="list"></div>
+      </section>
+
+      <section id="panel-decision" class="panel">
+        <div class="bar">
+          <button id="loadDecision">生成当前项目决策依据卡片</button>
+          <span class="note">系统建议仅供参考，投标决策由授权人在审批流第 3 步（Go/No-Go）拍板</span>
+        </div>
+        <div id="decisionCard" class="list"></div>
+      </section>
+
+      <section id="panel-knowledge" class="panel">
+        <div class="bar">
+          <input id="knwTitle" placeholder="知识标题（如 营业执照）">
+          <select id="knwCategory"><option value="cert">资质证照</option><option value="performance">业绩证明</option><option value="price">历史单价</option><option value="craft">工艺资料</option></select>
+          <input id="knwValid" type="date" title="有效期至">
+          <button id="addKnowledge">入库</button>
+        </div>
+        <div id="knowledgeList" class="list"></div>
+      </section>
+
+      <section id="panel-radar" class="panel">
+        <div class="bar">
+          <input id="oppTitle" placeholder="招标标题（如 2026年度广告物料及条幅采购）">
+          <select id="oppPlatform">
+            <option value="合肥优质采">合肥优质采(一梯队)</option>
+            <option value="安徽省公共资源交易中心">安徽省公共资源交易中心(二梯队)</option>
+            <option value="江苏公共资源交易中心">江苏公共资源交易中心(二梯队)</option>
+            <option value="中国政府采购网">中国政府采购网(三梯队)</option>
+          </select>
+          <select id="oppMethod"><option value="竞争性谈判">竞争性谈判</option><option value="商务谈判">商务谈判</option><option value="竞争性磋商">竞争性磋商</option><option value="公开招标">公开招标</option><option value="询价">询价</option></select>
+          <select id="oppEval"><option value="综合评分">综合评分</option><option value="性价比">性价比</option><option value="最低评标价">最低评标价</option></select>
+          <input id="oppBudget" type="number" placeholder="预算(元)" value="600000" style="width:120px">
+          <button id="collectOpp">采集评分</button>
+        </div>
+        <div id="opportunitiesList" class="list"></div>
+      </section>
+
+      <section id="panel-company" class="panel">
+        <div class="bar">
+          <span id="companyOverview" class="note">加载中…</span>
+        </div>
+        <div class="bar">
+          <select id="cmpTable"></select>
+          <input id="cmpName" placeholder="资料名称（如 营业执照 / 某项目业绩）">
+          <input id="cmpAttr" placeholder="主属性值（证号/金额/单价等）">
+          <input id="cmpValid" type="date" title="有效期至">
+          <input id="cmpSource" placeholder="来源文件（必填，如 营业执照.pdf）">
+          <button id="addCompanyRecord">入库</button>
+        </div>
+        <div id="companyList" class="list"></div>
+      </section>
+
+      <section id="panel-compile" class="panel">
+        <div class="bar">
+          <input id="chapterTitle" placeholder="章节（如 资格响应 / 实施方案 / 商务响应）">
+          <select id="compileMode"><option value="strict">严格引用模式</option><option value="draft">扩展草拟模式</option><option value="skeleton">仅结构模式</option></select>
+          <button id="genSection">生成章节草稿</button>
+        </div>
+        <div id="sectionsList" class="list"></div>
+      </section>
+
+      <section id="panel-approval" class="panel">
+        <div class="bar">
+          <button id="initApproval">初始化当前项目 5 级审批</button>
+          <span class="note">资格准入 → 商务报价审核 → 投标决策 Go/No-Go → 标书终审签发 → CA 授权递交确认</span>
+        </div>
+        <div id="approvalsList" class="list"></div>
+      </section>
+
+      <section id="panel-delivery" class="panel">
+        <div class="bar">
+          <span class="note">P2 · 合肥优质采 CA 授权递交对接（系统编排 + 授权人本地插 KEY 递交，CA 不云端托管）</span>
+        </div>
+        <div class="bar">
+          <button id="checkReadiness">① 检查当前项目递交门禁（7 项）</button>
+          <button id="createPacket">② 生成递交包</button>
+          <input id="packetConfirmCode" placeholder="逐项目二次确认凭据（如 CA-2026-001）">
+          <button id="confirmPacket">③ 二次确认</button>
+          <span class="note">门禁全绿 → 生成包(清单+指纹+指引) → 二次确认 → 本地插 KEY 递交 → 回执登记 → 复核归档</span>
+        </div>
+        <div id="readinessBox" class="list"></div>
+        <div id="submissionPacketsList" class="list"></div>
+        <div id="submissionReceiptsList" class="list"></div>
+        <div class="bar">
+          <span class="note">CA 台账</span>
+          <input id="caPlatform" placeholder="平台（如 合肥优质采）" style="width:170px">
+          <input id="caRegion" placeholder="区域（如 安徽合肥）" style="width:130px">
+          <input id="caCost" type="number" placeholder="费用(元)" style="width:90px">
+          <input id="caValid" type="date" title="有效期至">
+          <input id="caScope" placeholder="适用范围" style="width:120px">
+          <input id="caContact" placeholder="联系人" style="width:110px">
+          <button id="saveCaLedger">保存台账</button>
+        </div>
+        <div id="caLedgerList" class="list"></div>
+        <div class="bar">
+          <span class="note">逐项目 CA 授权递交二次确认（须审批第 5 级通过；CA 介质不云端托管）</span>
+          <input id="caConfirmCode" placeholder="二次确认凭据（如 CA-2026-001）">
+          <button id="confirmCaSubmit">二次确认并留痕</button>
+        </div>
+        <div id="caSubmissionsList" class="list"></div>
+        <div class="bar">
+          <span class="note">报名 / 保证金 / 回执台账</span>
+          <input id="regDeposit" type="number" placeholder="保证金金额(元)" style="width:130px">
+          <input id="regReceipt" placeholder="回执编号(可选)" style="width:140px">
+          <button id="addReg">新建报名台账</button>
+        </div>
+        <div id="registrationsList" class="list"></div>
+        <div class="bar">
+          <span class="note">开标提醒与唱标辅助对照</span>
+          <input id="openAt" type="datetime-local" style="flex:0 0 200px">
+          <input id="remindDays" type="number" placeholder="提前天数" value="1" style="width:90px">
+          <button id="scheduleOpening">设置开标提醒</button>
+        </div>
+        <div id="bidOpeningsList" class="list"></div>
+      </section>
+
+      <section id="panel-response" class="panel">
+        <div class="bar">
+          <select id="respProject"></select>
+          <input id="respCode" placeholder="参数编号" style="width:95px">
+          <input id="respName" placeholder="招标参数名称" style="width:150px">
+          <input id="respReq" placeholder="招标要求（如 ≥300 或 <=500）" style="width:180px">
+          <input id="respValue" placeholder="响应值（如 320）" style="width:110px">
+          <input id="respUnit" placeholder="单位（如 g/m²）" style="width:95px">
+          <button id="addParamResponse">新增参数响应</button>
+        </div>
+        <div class="bar">
+          <input id="respProduct" placeholder="产品（反查用）" style="width:120px">
+          <input id="respSection" placeholder="章节（反查用）" style="width:120px">
+          <input id="respScoring" placeholder="评分项（反查用）" style="width:120px">
+          <input id="respEvidence" placeholder="证明依据ID（公司资料库）" style="width:200px">
+          <select id="respFilterDev"><option value="">全部偏离类型</option><option>完全响应</option><option>正偏离</option><option>负偏离</option><option>无偏离</option><option>待确认</option></select>
+          <span class="note">系统仅给偏离建议，须人工确认；证明依据须引用公司资料库</span>
+        </div>
+        <div id="responseMatrixBox" class="list"></div>
+        <div id="paramResponsesList" class="list"></div>
+      </section>
+
+      <section id="panel-check" class="panel">
+        <div class="bar">
+          <select id="checkProject"></select>
+          <button id="runCheck">执行导出前检查</button>
+          <span class="note">12 维度 / 4 级检查；阻断级未关闭不得导出，复核不得绕过</span>
+        </div>
+        <div id="exportGateBox" class="list"></div>
+        <div id="checkReportsList" class="list"></div>
+      </section>
+
+      <section id="panel-audit" class="panel">
+        <div class="bar"><button id="refreshAudit">刷新审计日志</button></div>
+        <div id="auditList" class="list"></div>
+      </section>
+    </main>
   </div>
-</header>
-<main>
-  <section class="kpis" id="kpis">加载中…</section>
-  <nav class="tabs" id="tabs">
-    <button data-tab="projects" class="active">项目</button>
-    <button data-tab="files">文件中心</button>
-    <button data-tab="parse">解析任务</button>
-    <button data-tab="elements">招标要素</button>
-    <button data-tab="quotes">报价中心</button>
-    <button data-tab="estimate" class="new">报价测算器</button>
-    <button data-tab="decision" class="new">决策依据</button>
-    <button data-tab="knowledge">企业知识库</button>
-    <button data-tab="radar">商机雷达</button>
-    <button data-tab="company">公司资料库</button>
-    <button data-tab="compile">智能编制</button>
-    <button data-tab="approval">人工审批</button>
-    <button data-tab="delivery" class="new">CA 授权递交与开标</button>
-    <button data-tab="response" class="new">参数响应与偏离</button>
-    <button data-tab="check" class="new">导出前检查</button>
-    <button data-tab="audit">审计日志</button>
-  </nav>
-
-  <section id="panel-projects" class="panel active">
-    <div class="bar"><input id="newProjectName" placeholder="项目名称"><button id="addProject">新建项目</button></div>
-    <div id="projectsList" class="list"></div>
-  </section>
-
-  <section id="panel-files" class="panel">
-    <div class="bar">
-      <select id="fileProject"></select>
-      <input id="newFileName" placeholder="文件名（如 招标文件.pdf）">
-      <select id="fileCategory"><option value="tender_doc">招标文件</option><option value="qualification">资格证明</option><option value="contract">合同</option></select>
-      <button id="uploadFile">上传文件</button>
-    </div>
-    <div id="filesList" class="list"></div>
-  </section>
-
-  <section id="panel-parse" class="panel">
-    <div class="bar">
-      <select id="parseFile"></select>
-      <button id="startParse">创建解析任务</button>
-      <button id="startParseFail" class="sub">模拟失败</button>
-    </div>
-    <div id="parseList" class="list"></div>
-  </section>
-
-  <section id="panel-elements" class="panel">
-    <div class="bar">
-      <select id="elemKind">
-        <option value="qualification">资格条件</option>
-        <option value="scoring">评分项</option>
-        <option value="disqualification">废标项</option>
-        <option value="time_node">时间节点</option>
-        <option value="risk">风险清单</option>
-      </select>
-      <input id="elemTitle" placeholder="要素标题">
-      <button id="addElement">添加要素</button>
-    </div>
-    <div id="elementsList" class="list"></div>
-  </section>
-
-  <section id="panel-quotes" class="panel">
-    <div class="bar">
-      <input id="quoteItem" placeholder="品名（如 条幅）">
-      <input id="quoteQty" type="number" placeholder="数量" value="10" style="width:80px">
-      <input id="quoteCost" type="number" placeholder="单位成本" value="30" style="width:100px">
-      <input id="quotePrice" type="number" placeholder="单价" value="50" style="width:90px">
-      <button id="calcQuote">规则测算</button>
-    </div>
-    <div id="quotesList" class="list"></div>
-  </section>
-
-  <section id="panel-estimate" class="panel">
-    <div class="bar">
-      <select id="estMode"><option value="unit_margin">成本毛利率模式</option><option value="framework_discount">年度框架下浮率模式</option></select>
-      <input id="estName" placeholder="物料/品类（如 喷绘布）">
-      <input id="estSpec" placeholder="规格工艺（如 520g）" style="width:120px">
-      <input id="estQty" type="number" placeholder="数量" value="10" style="width:70px">
-      <input id="estUnit" placeholder="单位" value="平方米" style="width:80px">
-      <input id="estCost" type="number" placeholder="单位成本" value="18" style="width:90px">
-      <input id="estMargin" type="number" placeholder="目标毛利率" value="0.3" style="width:95px" title="目标毛利率，如 0.3">
-      <input id="estDiscount" type="number" placeholder="框架折扣率" value="0.95" style="width:95px" title="框架折扣率，如 0.95">
-      <input id="estUnitLimit" type="number" placeholder="单价限价(可选)" style="width:105px">
-      <input id="estBudget" type="number" placeholder="总预算(可选)" style="width:105px">
-      <button id="runEstimate">按规则测算</button>
-    </div>
-    <div class="bar">
-      <span class="note">自动附加费（可选）</span>
-      <input id="estInstallRate" type="number" placeholder="安装费率" style="width:100px">
-      <input id="estDeliveryRate" type="number" placeholder="配送费率" style="width:100px">
-      <input id="estSamplingFee" type="number" placeholder="打样费(元)" style="width:100px">
-      <span class="note">S 半自动测算 → H 授权人定稿 → 进入审批流第 2 步；来源与公式版本全程留痕</span>
-    </div>
-    <div id="estimateList" class="list"></div>
-  </section>
-
-  <section id="panel-decision" class="panel">
-    <div class="bar">
-      <button id="loadDecision">生成当前项目决策依据卡片</button>
-      <span class="note">系统建议仅供参考，投标决策由授权人在审批流第 3 步（Go/No-Go）拍板</span>
-    </div>
-    <div id="decisionCard" class="list"></div>
-  </section>
-
-  <section id="panel-knowledge" class="panel">
-    <div class="bar">
-      <input id="knwTitle" placeholder="知识标题（如 营业执照）">
-      <select id="knwCategory"><option value="cert">资质证照</option><option value="performance">业绩证明</option><option value="price">历史单价</option><option value="craft">工艺资料</option></select>
-      <input id="knwValid" type="date" title="有效期至">
-      <button id="addKnowledge">入库</button>
-    </div>
-    <div id="knowledgeList" class="list"></div>
-  </section>
-
-  <section id="panel-radar" class="panel">
-    <div class="bar">
-      <input id="oppTitle" placeholder="招标标题（如 2026年度广告物料及条幅采购）">
-      <select id="oppPlatform">
-        <option value="合肥优质采">合肥优质采(一梯队)</option>
-        <option value="安徽省公共资源交易中心">安徽省公共资源交易中心(二梯队)</option>
-        <option value="江苏公共资源交易中心">江苏公共资源交易中心(二梯队)</option>
-        <option value="中国政府采购网">中国政府采购网(三梯队)</option>
-      </select>
-      <select id="oppMethod"><option value="竞争性谈判">竞争性谈判</option><option value="商务谈判">商务谈判</option><option value="竞争性磋商">竞争性磋商</option><option value="公开招标">公开招标</option><option value="询价">询价</option></select>
-      <select id="oppEval"><option value="综合评分">综合评分</option><option value="性价比">性价比</option><option value="最低评标价">最低评标价</option></select>
-      <input id="oppBudget" type="number" placeholder="预算(元)" value="600000" style="width:120px">
-      <button id="collectOpp">采集评分</button>
-    </div>
-    <div id="opportunitiesList" class="list"></div>
-  </section>
-
-  <section id="panel-company" class="panel">
-    <div class="bar">
-      <span id="companyOverview" class="note">加载中…</span>
-    </div>
-    <div class="bar">
-      <select id="cmpTable"></select>
-      <input id="cmpName" placeholder="资料名称（如 营业执照 / 某项目业绩）">
-      <input id="cmpAttr" placeholder="主属性值（证号/金额/单价等）">
-      <input id="cmpValid" type="date" title="有效期至">
-      <input id="cmpSource" placeholder="来源文件（必填，如 营业执照.pdf）">
-      <button id="addCompanyRecord">入库</button>
-    </div>
-    <div id="companyList" class="list"></div>
-  </section>
-
-  <section id="panel-compile" class="panel">
-    <div class="bar">
-      <input id="chapterTitle" placeholder="章节（如 资格响应 / 实施方案 / 商务响应）">
-      <select id="compileMode"><option value="strict">严格引用模式</option><option value="draft">扩展草拟模式</option><option value="skeleton">仅结构模式</option></select>
-      <button id="genSection">生成章节草稿</button>
-    </div>
-    <div id="sectionsList" class="list"></div>
-  </section>
-
-  <section id="panel-approval" class="panel">
-    <div class="bar">
-      <button id="initApproval">初始化当前项目 5 级审批</button>
-      <span class="note">资格准入 → 商务报价审核 → 投标决策 Go/No-Go → 标书终审签发 → CA 授权递交确认</span>
-    </div>
-    <div id="approvalsList" class="list"></div>
-  </section>
-
-  <section id="panel-delivery" class="panel">
-    <div class="bar">
-      <span class="note">P2 · 合肥优质采 CA 授权递交对接（系统编排 + 授权人本地插 KEY 递交，CA 不云端托管）</span>
-    </div>
-    <div class="bar">
-      <button id="checkReadiness">① 检查当前项目递交门禁（7 项）</button>
-      <button id="createPacket">② 生成递交包</button>
-      <input id="packetConfirmCode" placeholder="逐项目二次确认凭据（如 CA-2026-001）">
-      <button id="confirmPacket">③ 二次确认</button>
-      <span class="note">门禁全绿 → 生成包(清单+指纹+指引) → 二次确认 → 本地插 KEY 递交 → 回执登记 → 复核归档</span>
-    </div>
-    <div id="readinessBox" class="list"></div>
-    <div id="submissionPacketsList" class="list"></div>
-    <div id="submissionReceiptsList" class="list"></div>
-    <div class="bar">
-      <span class="note">CA 台账</span>
-      <input id="caPlatform" placeholder="平台（如 合肥优质采）" style="width:170px">
-      <input id="caRegion" placeholder="区域（如 安徽合肥）" style="width:130px">
-      <input id="caCost" type="number" placeholder="费用(元)" style="width:90px">
-      <input id="caValid" type="date" title="有效期至">
-      <input id="caScope" placeholder="适用范围" style="width:120px">
-      <input id="caContact" placeholder="联系人" style="width:110px">
-      <button id="saveCaLedger">保存台账</button>
-    </div>
-    <div id="caLedgerList" class="list"></div>
-    <div class="bar">
-      <span class="note">逐项目 CA 授权递交二次确认（须审批第 5 级通过；CA 介质不云端托管）</span>
-      <input id="caConfirmCode" placeholder="二次确认凭据（如 CA-2026-001）">
-      <button id="confirmCaSubmit">二次确认并留痕</button>
-    </div>
-    <div id="caSubmissionsList" class="list"></div>
-    <div class="bar">
-      <span class="note">报名 / 保证金 / 回执台账</span>
-      <input id="regDeposit" type="number" placeholder="保证金金额(元)" style="width:130px">
-      <input id="regReceipt" placeholder="回执编号(可选)" style="width:140px">
-      <button id="addReg">新建报名台账</button>
-    </div>
-    <div id="registrationsList" class="list"></div>
-    <div class="bar">
-      <span class="note">开标提醒与唱标辅助对照</span>
-      <input id="openAt" type="datetime-local" style="flex:0 0 200px">
-      <input id="remindDays" type="number" placeholder="提前天数" value="1" style="width:90px">
-      <button id="scheduleOpening">设置开标提醒</button>
-    </div>
-    <div id="bidOpeningsList" class="list"></div>
-  </section>
-
-  <section id="panel-response" class="panel">
-    <div class="bar">
-      <select id="respProject"></select>
-      <input id="respCode" placeholder="参数编号" style="width:95px">
-      <input id="respName" placeholder="招标参数名称" style="width:150px">
-      <input id="respReq" placeholder="招标要求（如 ≥300 或 <=500）" style="width:180px">
-      <input id="respValue" placeholder="响应值（如 320）" style="width:110px">
-      <input id="respUnit" placeholder="单位（如 g/m²）" style="width:95px">
-      <button id="addParamResponse">新增参数响应</button>
-    </div>
-    <div class="bar">
-      <input id="respProduct" placeholder="产品（反查用）" style="width:120px">
-      <input id="respSection" placeholder="章节（反查用）" style="width:120px">
-      <input id="respScoring" placeholder="评分项（反查用）" style="width:120px">
-      <input id="respEvidence" placeholder="证明依据ID（公司资料库）" style="width:200px">
-      <select id="respFilterDev"><option value="">全部偏离类型</option><option>完全响应</option><option>正偏离</option><option>负偏离</option><option>无偏离</option><option>待确认</option></select>
-      <span class="note">系统仅给偏离建议，须人工确认；证明依据须引用公司资料库</span>
-    </div>
-    <div id="responseMatrixBox" class="list"></div>
-    <div id="paramResponsesList" class="list"></div>
-  </section>
-
-  <section id="panel-check" class="panel">
-    <div class="bar">
-      <select id="checkProject"></select>
-      <button id="runCheck">执行导出前检查</button>
-      <span class="note">12 维度 / 4 级检查；阻断级未关闭不得导出，复核不得绕过</span>
-    </div>
-    <div id="exportGateBox" class="list"></div>
-    <div id="checkReportsList" class="list"></div>
-  </section>
-
-  <section id="panel-audit" class="panel">
-    <div class="bar"><button id="refreshAudit">刷新审计日志</button></div>
-    <div id="auditList" class="list"></div>
-  </section>
-</main>
+</div>
 <div id="toast" class="toast"></div>
 <script src="app.js"></script>
 </body>
