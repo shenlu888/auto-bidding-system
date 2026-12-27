@@ -15,17 +15,15 @@
  *   - 强制 http.sslBackend=openssl（schannel 在本机代理下会报
  *     "server closed abruptly (missing close_notify)"）
  *   - 自动修复失效的全局 credential.helper（指向不存在的 C:\Program Files\Git\...）
- *   - 推送前探测代理 CONNECT 隧道，失败给出明确提示
- *   - 推送后核对本地与远端 HEAD / 文件 SHA 是否一致
+ *   - 推送后等待 GitHub API 传播并核对本地与远端 HEAD / 文件 SHA 是否一致
+ *   - 推送失败时给出代理排查提示
  */
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const http = require('http');
 const https = require('https');
-const net = require('net');
 
 const REPO = path.resolve(__dirname, '..');
 const HOME = os.homedir();
@@ -72,42 +70,14 @@ function fixCredentialHelper() {
   }
 }
 
-// 2) 代理 CONNECT 隧道预检（只读，不阻塞）
-function probeProxy() {
-  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
-  if (!proxy) return;
-  let host, port;
-  try {
-    const u = new URL(proxy);
-    host = u.hostname;
-    port = Number(u.port) || 80;
-  } catch (_) { return; }
-  const sock = net.createConnection({ host, port });
-  const timer = setTimeout(() => { sock.destroy(); console.log('[push] 代理预检超时：' + host + ':' + port); }, 5000);
-  sock.on('connect', () => {
-    sock.write('CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n');
-  });
-  sock.on('data', (chunk) => {
-    clearTimeout(timer);
-    const line = chunk.toString('utf8').split('\r\n')[0];
-    console.log('[push] 代理 CONNECT github.com:443 → ' + line.trim());
-    sock.destroy();
-  });
-  sock.on('error', (e) => {
-    clearTimeout(timer);
-    console.log('[push] 代理预检异常：' + e.message);
-  });
-  sock.on('close', () => clearTimeout(timer));
-}
-
-// 3) 读取 GitHub API（走 api.github.com，通常比 git 通道稳）
+// 2) 读取 GitHub API（走 api.github.com，通常比 git 通道稳）
 function githubApi(pathname) {
   return new Promise((resolve) => {
     https.get(REMOTE_API + pathname, { headers: { 'User-Agent': 'WorkBuddy-Push' }, timeout: 12000 }, (res) => {
-      let body = '';
-      res.on('data', (c) => (body += c));
+      const chunks = [];
+      res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
       res.on('end', () => {
-        try { resolve({ status: res.statusCode, data: JSON.parse(body) }); }
+        try { resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }); }
         catch (_) { resolve({ status: res.statusCode, data: null }); }
       });
     }).on('timeout', function () { this.destroy(); resolve(null); })
@@ -115,14 +85,23 @@ function githubApi(pathname) {
   });
 }
 
-// 4) 全量文件 SHA 核对
-async function verifySync() {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 3) 全量文件 SHA 核对（等待 GitHub API 传播，避免读到推送前快照）
+async function verifySync(expectedHead) {
   const local = git(['-c', 'core.quotePath=false', 'ls-files', '-s']);
   const localMap = {};
   for (const line of local.stdout.split('\n')) {
     if (!line.includes('\t')) continue;
     const [meta, p] = line.split('\t');
     localMap[p] = meta.split(/\s+/)[1];
+  }
+  let commits = null;
+  for (let i = 0; i < 6; i++) {
+    commits = await githubApi('/commits?per_page=1');
+    const head = commits && commits.data && commits.data[0] ? commits.data[0].sha : '';
+    if (!expectedHead || head.startsWith(expectedHead)) break;
+    await sleep(1200);
   }
   const tree = await githubApi('/git/trees/main?recursive=1');
   if (!tree || !tree.data || !tree.data.tree) {
@@ -142,16 +121,18 @@ async function verifySync() {
     if (onlyRemote.length) console.log('  仅远端：' + onlyRemote.join(', '));
     if (diff.length) console.log('  内容不同：' + diff.join(', '));
   }
-  const commits = await githubApi('/commits?per_page=1');
   if (commits && commits.data && commits.data[0]) {
     console.log('[push] 远端 HEAD：' + commits.data[0].sha.slice(0, 8) + ' ' +
       commits.data[0].commit.message.split('\n')[0]);
+  } else {
+    console.log('[push] 远端 HEAD 暂不可读（网络抖动）');
   }
 }
 
 async function main() {
   console.log('[push] 仓库：' + REPO);
-  console.log('[push] 本地 HEAD：' + shortHead() + '   分支：' + BRANCH);
+  const localHead = shortHead();
+  console.log('[push] 本地 HEAD：' + localHead + '   分支：' + BRANCH);
   const status = git(['status', '--short', '--branch']);
   if (status.status !== 0) die('无法读取工作区状态');
   const lines = status.stdout.trim().split('\n').filter(Boolean);
@@ -160,11 +141,9 @@ async function main() {
   fixCredentialHelper();
 
   if (CHECK_ONLY) {
-    await verifySync();
+    await verifySync(localHead);
     return;
   }
-
-  probeProxy();
 
   // 核心推送命令：OpenSSL 后端 + PortableGit 凭据管理器 + HTTP/1.1 兜底
   const pushBase = ['-c', 'credential.helper=' + GCM.replace(/\\/g, '/'), '-c', 'http.sslBackend=openssl'];
@@ -181,7 +160,7 @@ async function main() {
   console.log('[push] 推送成功 → origin/' + BRANCH);
   if (r.stderr && r.stderr.includes('->')) console.log('[push] ' + r.stderr.trim().split('\n').filter((l) => l.includes('->')).join('\n'));
 
-  await verifySync();
+  await verifySync(localHead);
 }
 
 main().catch((e) => die(e.message));
