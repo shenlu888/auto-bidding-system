@@ -7,15 +7,17 @@ const { URL } = require('node:url');
 const { DomainService } = require('../../../packages/domain/src');
 const { ok, err, AppError, newRequestId, makeIdempotencyKey, fail, ERROR_CODES } = require('../../../packages/shared/src');
 const { buildRoutes } = require('./routes');
+const { startDailyHarvestScheduler } = require('./scheduler');
 
 /**
  * 零依赖 HTTP API 服务。
  * - 统一 request_id、错误码、幂等（Idempotency-Key / 自动幂等）
  * - 组织隔离通过 X-Org-Id + X-Actor-Id 传递（Phase 1 骨架，后续接 JWT）
  */
-function createServer({ dataDir, staticDir }) {
+function createServer({ dataDir, staticDir, harvestScheduler = false }) {
   const domain = new DomainService(dataDir);
   const routes = buildRoutes(domain);
+  const scheduler = harvestScheduler ? startDailyHarvestScheduler(domain) : null;
   const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
   const server = http.createServer(async (req, res) => {
@@ -68,7 +70,7 @@ function createServer({ dataDir, staticDir }) {
       });
       const run = match.idempotent
         ? domain.store.idempotentRun(idemKey, () => match.handler(ctx))
-        : { cached: false, result: match.handler(ctx) };
+        : { cached: false, result: await match.handler(ctx) };
       const out = ok(run.result, requestId, { idempotent_hit: run.cached });
       send(res, out);
     } catch (e) {
@@ -77,7 +79,7 @@ function createServer({ dataDir, staticDir }) {
     }
   });
 
-  return { server, domain };
+  return { server, domain, scheduler };
 }
 
 function readBody(req) {

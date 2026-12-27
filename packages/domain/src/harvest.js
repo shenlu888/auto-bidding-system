@@ -1,0 +1,416 @@
+'use strict';
+
+/**
+ * Phase 5 · 每日自动采集与参与可行性甄选
+ *
+ * 能力链：采集规则（区域 / 同类型品类 / 平台 / 每日时间）→ 按日调度采集 → 公开信息去重入库
+ *        → 自动评分 → 条件甄选参与可行性 → 每日简报定时展示 → 人工决议留痕。
+ *
+ * 合规红线：仅采集公开招标信息；采集器可插拔，不绕过反爬、不伪造公告、不代登录；
+ * 甄选与评分只输出建议，参与决策一律由人工确认。
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { createEntity } = require('./entity');
+const { now, sha256, fail, ERROR_CODES } = require('../../shared/src');
+const { KEYWORD_MATRIX, PLATFORM_TIERS, matchKeywords, scoreOpportunity } = require('./radar');
+
+const CATEGORY_LABELS = Object.freeze({
+  material: '广告物料', banner: '条幅/喷绘/写真', card: '名片/工牌',
+  sign: '标牌/标识/导视', print: '数码印刷/宣传册',
+});
+
+const DEFAULT_CONDITIONS = Object.freeze({
+  min_score: 65,
+  min_budget: 0,
+  max_budget: 0, // 0 = 不限
+  max_tier: 2,
+  min_days_to_deadline: 3,
+});
+
+const DEFAULT_SCHEDULE_TIME = '08:30';
+
+/** 采集批次日期（YYYY-MM-DD，按本地时间 UTC+8 口径由调用方传入或取当天） */
+function harvestDate(d = new Date()) {
+  const t = new Date(d.getTime() + 8 * 3600 * 1000);
+  return t.toISOString().slice(0, 10);
+}
+
+/** 公告指纹：平台 + 公告编号 + 来源链接 + 标题，用于跨批次去重 */
+function noticeFingerprint(notice) {
+  return sha256([
+    String(notice.platform || ''), String(notice.notice_no || ''),
+    String(notice.source_url || ''), String(notice.title || ''),
+  ].join('|'));
+}
+
+/** 区域 / 同类品类 / 平台范围 + 广告制作类噪声过滤 */
+function matchScope(notice, rule) {
+  const kw = matchKeywords(notice.title);
+  const regions = rule.regions || [];
+  const platforms = rule.platforms || [];
+  const categories = rule.categories || [];
+  const region_ok = regions.length === 0 || regions.some((r) => String(notice.region || '').includes(r));
+  const platform_ok = platforms.length === 0 || platforms.includes(notice.platform);
+  const category_ok = categories.length === 0 || kw.categories.some((c) => categories.includes(c));
+  const ad_production_ok = kw.isAdProduction;
+  return {
+    region_ok, platform_ok, category_ok, ad_production_ok,
+    categories: kw.categories, keywords: kw.keywords, excluded: kw.excluded,
+    in_scope: region_ok && platform_ok && category_ok && ad_production_ok,
+    reasons: [
+      ...(region_ok ? [] : ['区域不在范围内']),
+      ...(platform_ok ? [] : ['平台不在范围内']),
+      ...(category_ok ? [] : ['非目标同类型品类']),
+      ...(ad_production_ok ? [] : ['命中排除词或未命中广告制作关键词']),
+    ],
+  };
+}
+
+function daysTo(dateStr, asOf) {
+  if (!dateStr) return null;
+  const t = new Date(dateStr).getTime();
+  if (!Number.isFinite(t)) return null;
+  return Math.ceil((t - new Date(asOf || now()).getTime()) / 86400000);
+}
+
+/**
+ * 参与可行性条件甄选（纯函数，便于回放与测试）。
+ * 硬条件（区域 / 同类型 / 广告制作类）任一不通过 → 不建议参与；
+ * 软条件任一不通过 → 需人工复核；全部通过 → 建议参与。
+ */
+function evaluateFeasibility(opp, rule, ctx = {}) {
+  const c = { ...DEFAULT_CONDITIONS, ...(rule.conditions || {}) };
+  const scope = matchScope(opp, rule);
+  const tier = PLATFORM_TIERS[opp.platform] ?? 3;
+  const budget = Number(opp.budget) || 0;
+  const dleft = daysTo(opp.deadline, ctx.asOf);
+  const caReady = (ctx.caPlatforms || []).includes(opp.platform);
+
+  const conditions = [
+    { key: 'region_in_scope', label: '区域在采集范围内', level: 'hard', passed: scope.region_ok,
+      actual: opp.region || '', expected: (rule.regions || []).join('、') || '不限' },
+    { key: 'same_category', label: '属于同类型品类', level: 'hard', passed: scope.category_ok,
+      actual: scope.categories.map((x) => CATEGORY_LABELS[x] || x).join('、') || '无', expected: (rule.categories || []).map((x) => CATEGORY_LABELS[x] || x).join('、') || '不限' },
+    { key: 'ad_production', label: '广告制作类（排除投放/媒体噪声）', level: 'hard', passed: scope.ad_production_ok,
+      actual: scope.excluded.length ? '命中排除词：' + scope.excluded.join('、') : '广告制作类', expected: '非广告投放/媒体代理' },
+    { key: 'platform_tier', label: '平台梯队达标', level: 'soft', passed: tier <= c.max_tier,
+      actual: `第 ${tier} 梯队`, expected: `≤ 第 ${c.max_tier} 梯队` },
+    { key: 'score_min', label: '评分卡达到阈值', level: 'soft', passed: (Number(opp.score) || 0) >= c.min_score,
+      actual: `${opp.score ?? 0} 分 / ${opp.grade || '—'} 级`, expected: `≥ ${c.min_score} 分` },
+    { key: 'budget_range', label: '预算在区间内', level: 'soft',
+      passed: budget >= c.min_budget && (!c.max_budget || budget <= c.max_budget),
+      actual: `¥${budget}`, expected: c.max_budget ? `¥${c.min_budget} ~ ¥${c.max_budget}` : `≥ ¥${c.min_budget}` },
+    { key: 'deadline_window', label: '距截止日时间充足', level: 'soft',
+      passed: dleft !== null && dleft >= c.min_days_to_deadline,
+      actual: dleft === null ? '截止日期未知' : `剩 ${dleft} 天`, expected: `≥ ${c.min_days_to_deadline} 天` },
+    { key: 'ca_ready', label: '该平台 CA / 准入条件就绪', level: 'soft', passed: caReady,
+      actual: caReady ? '已有 CA 台账' : '未查到 CA 台账', expected: '已有有效 CA' },
+  ];
+  const hardFail = conditions.filter((x) => x.level === 'hard' && !x.passed);
+  const softFail = conditions.filter((x) => x.level === 'soft' && !x.passed);
+  const verdict = hardFail.length ? 'not_recommended' : softFail.length ? 'review' : 'recommended';
+  return {
+    verdict,
+    verdict_label: { recommended: '建议参与', review: '需人工复核', not_recommended: '不建议参与' }[verdict],
+    conditions,
+    hard_fail: hardFail.map((x) => x.key),
+    soft_fail: softFail.map((x) => x.key),
+    reasons: conditions.filter((x) => !x.passed).map((x) => `${x.label}：${x.actual}（要求 ${x.expected}）`),
+    conditions_snapshot: c,
+    rule_version: 'feasibility_v1',
+    note: '系统仅输出甄选建议，是否参与由人工确认',
+  };
+}
+
+/** 本地演示公开信息源（由 seed 生成），按日轮换，保证每天有新公告且可重放 */
+function readLocalSource(dataDir, date) {
+  const file = path.join(dataDir, 'crawl_sources.json');
+  if (!fs.existsSync(file)) return [];
+  let src;
+  try { src = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return []; }
+  const notices = Array.isArray(src.notices) ? src.notices : [];
+  const baseline = src.baseline_date || date;
+  const diff = Math.max(0, Math.round((new Date(date + 'T00:00:00Z').getTime()
+    - new Date(baseline + 'T00:00:00Z').getTime()) / 86400000));
+  const cycle = Math.max(1, Number(src.cycle_days) || 7);
+  return notices.filter((n) => Number(n.day_offset) === diff % cycle)
+    .map((n) => ({
+      ...n,
+      deadline: n.deadline || (n.deadline_offset_days != null
+        ? new Date(new Date(date + 'T00:00:00Z').getTime() + Number(n.deadline_offset_days) * 86400000)
+          .toISOString().slice(0, 10) : null),
+      source: 'public_demo_source', publish_date: date,
+    }));
+}
+
+function attachHarvest(DomainService) {
+  Object.assign(DomainService.prototype, {
+    /** 采集与甄选配置（关键词矩阵 / 品类 / 区域 / 平台梯队 / 默认条件 / 调度时间） */
+    harvestConfig(actor) {
+      this.assertPermission(actor, 'harvest:read');
+      return {
+        keyword_matrix: KEYWORD_MATRIX, category_labels: CATEGORY_LABELS,
+        platform_tiers: PLATFORM_TIERS, default_conditions: DEFAULT_CONDITIONS,
+        default_schedule_time: process.env.HARVEST_TIME || DEFAULT_SCHEDULE_TIME,
+        scheduler_enabled: process.env.HARVEST_SCHEDULER !== '0',
+      };
+    },
+
+    /** 新建/更新采集规则；规则含区域范围、同类型品类、平台、每日执行时间与甄选条件 */
+    upsertCrawlRule({ orgId, id, name, regions, categories, platforms, schedule_time,
+      conditions, source_url, enabled, actor, requestId }) {
+      this.assertPermission(actor, 'harvest:write');
+      if (!name || !name.trim()) throw fail(ERROR_CODES.INVALID_ARGUMENT, '规则名称必填');
+      const payload = {
+        name: name.trim(),
+        regions: Array.isArray(regions) ? regions : [],
+        categories: Array.isArray(categories) ? categories : [],
+        platforms: Array.isArray(platforms) ? platforms : [],
+        schedule_time: /^\d{2}:\d{2}$/.test(schedule_time || '') ? schedule_time : DEFAULT_SCHEDULE_TIME,
+        conditions: { ...DEFAULT_CONDITIONS, ...(conditions || {}) },
+        source_url: source_url || null,
+      };
+      if (id) {
+        const cur = this.store.get('crawl_rules', id, orgId);
+        return this.store.update('crawl_rules', id, orgId, payload,
+          { actor: actor.id, requestId });
+      }
+      const e = createEntity({ prefix: 'crl', orgId, status: 'active', createdBy: actor.id,
+        data: { ...payload, enabled: enabled !== false } });
+      this.store.insert('crawl_rules', e);
+      this.store.audit({ orgId, actor: actor.id, action: 'crawl_rule_create', targetType: 'crawl_rules',
+        targetId: e.id, after: { name: e.name, regions: e.regions, categories: e.categories }, requestId });
+      return e;
+    },
+
+    listCrawlRules(orgId, actor) {
+      this.assertPermission(actor, 'harvest:read');
+      return this.store.list('crawl_rules', orgId);
+    },
+
+    toggleCrawlRule(orgId, id, enabled, actor, requestId) {
+      this.assertPermission(actor, 'harvest:write');
+      const cur = this.store.get('crawl_rules', id, orgId);
+      const status = enabled ? 'active' : 'paused';
+      if (cur.status === status) return cur;
+      const next = this.store.update('crawl_rules', id, orgId,
+        { status, enabled: !!enabled }, { actor: actor.id, transitionKind: 'crawl_rule', requestId });
+      this.store.audit({ orgId, actor: actor.id, action: 'crawl_rule_toggle', targetType: 'crawl_rules',
+        targetId: id, after: { enabled: !!enabled }, requestId });
+      return next;
+    },
+
+    /** 注入自定义公开采集器（同步或异步均可）：fn(rule, date) -> notices[] */
+    setCrawlFetcher(fn) {
+      if (fn && typeof fn !== 'function') throw fail(ERROR_CODES.INVALID_ARGUMENT, '采集器必须为函数');
+      this._crawlFetcher = fn;
+      return { injected: !!fn };
+    },
+
+    async _fetchPublicNotices(rule, date) {
+      if (this._crawlFetcher) return await this._crawlFetcher(rule, date);
+      // 配置了公开 JSON 源时由外部调度脚本预取并注入；领域层默认只读本地演示源
+      return readLocalSource(this.store.dataDir, date);
+    },
+
+    /** 单条商机按规则做条件甄选并留痕（可重复执行：更新同一商机的甄选结论） */
+    runFeasibilityCheck(orgId, { opportunityId, ruleId }, actor, requestId) {
+      this.assertPermission(actor, 'harvest:evaluate');
+      const opp = this.store.get('opportunities', opportunityId, orgId);
+      const rules = this.store.list('crawl_rules', orgId);
+      const rule = ruleId ? this.store.get('crawl_rules', ruleId, orgId)
+        : rules.find((r) => r.status === 'active' && r.enabled !== false) || rules[0];
+      if (!rule) throw fail(ERROR_CODES.NOT_FOUND, '暂无采集规则，无法甄选');
+      const caPlatforms = this.store.list('ca_ledger', orgId).map((r) => r.platform);
+      const result = evaluateFeasibility(opp, rule, { caPlatforms, asOf: now() });
+      const existing = this.store.list('feasibility_checks', orgId)
+        .find((f) => f.opportunity_id === opportunityId && f.rule_id === rule.id);
+      const data = {
+        opportunity_id: opportunityId, rule_id: rule.id, title: opp.title,
+        verdict: result.verdict, verdict_label: result.verdict_label,
+        conditions: result.conditions, hard_fail: result.hard_fail, soft_fail: result.soft_fail,
+        reasons: result.reasons, conditions_snapshot: result.conditions_snapshot,
+        rule_version: result.rule_version, note: result.note,
+        evaluated_at: now(), evaluated_by: actor.id,
+      };
+      let e;
+      if (existing && existing.status === 'pending') {
+        e = this.store.update('feasibility_checks', existing.id, orgId, data,
+          { actor: actor.id, requestId });
+      } else {
+        e = createEntity({ prefix: 'fea', orgId, status: 'pending', createdBy: actor.id, data });
+        this.store.insert('feasibility_checks', e);
+      }
+      this.store.audit({ orgId, actor: actor.id, action: 'feasibility_evaluate', targetType: 'feasibility_checks',
+        targetId: e.id, after: { opportunity_id: opportunityId, verdict: e.verdict }, requestId });
+      return e;
+    },
+
+    /** 人工决议：participate=参与 / drop=放弃，仅记录结论，不自动立项 */
+    confirmFeasibility(orgId, id, { decision, note } = {}, actor, requestId) {
+      this.assertPermission(actor, 'harvest:confirm');
+      if (!['participate', 'drop'].includes(decision)) {
+        throw fail(ERROR_CODES.INVALID_ARGUMENT, '决议必须为 participate 或 drop');
+      }
+      const cur = this.store.get('feasibility_checks', id, orgId);
+      if (cur.status !== 'pending') {
+        throw fail(ERROR_CODES.INVALID_STATE, '该甄选结论已决议，不可重复确认', { status: cur.status });
+      }
+      const to = decision === 'participate' ? 'confirmed' : 'waived';
+      const e = this.store.update('feasibility_checks', id, orgId,
+        { status: to, decision, decision_note: note || '', confirmed_by: actor.id, confirmed_at: now() },
+        { actor: actor.id, transitionKind: 'feasibility_check', requestId });
+      this.store.audit({ orgId, actor: actor.id, action: 'feasibility_confirm', targetType: 'feasibility_checks',
+        targetId: id, after: { decision, status: to }, requestId });
+      return e;
+    },
+
+    listFeasibilityChecks(orgId, actor, { verdict, status } = {}) {
+      this.assertPermission(actor, 'harvest:read');
+      let rows = this.store.list('feasibility_checks', orgId);
+      if (verdict) rows = rows.filter((f) => f.verdict === verdict);
+      if (status) rows = rows.filter((f) => f.status === status);
+      return rows.sort((a, b) => String(b.evaluated_at).localeCompare(String(a.evaluated_at)));
+    },
+
+    /**
+     * 按日自动采集主链路：取启用规则 → 拉取公开信息 → 范围过滤 → 指纹去重 → 自动评分入库
+     * → 逐条条件甄选 → 生成当日简报快照 → 批次完成留痕。同一天同一规则默认幂等跳过。
+     */
+    async runDailyHarvest(orgId, { date, ruleId, fetcher, force = false, actor, requestId } = {}) {
+      const a = actor || { id: 'system', role: 'platform_admin', org_id: orgId, requestId };
+      this.assertPermission(a, 'harvest:run');
+      const day = date || harvestDate();
+      let rules = this.store.list('crawl_rules', orgId).filter((r) => r.status === 'active' && r.enabled !== false);
+      if (ruleId) rules = rules.filter((r) => r.id === ruleId);
+      if (!rules.length) throw fail(ERROR_CODES.NOT_FOUND, '无启用的采集规则');
+
+      const out = [];
+      for (const rule of rules) {
+        const done = this.store.list('crawl_runs', orgId)
+          .find((r) => r.crawl_date === day && r.rule_id === rule.id && r.status === 'completed');
+        if (done && !force) {
+          out.push({ rule_id: rule.id, crawl_run_id: done.id, skipped: true, reason: '当日该规则已采集完成' });
+          continue;
+        }
+        const run = createEntity({ prefix: 'crw', orgId, status: 'running', createdBy: a.id,
+          data: { crawl_date: day, rule_id: rule.id, rule_name: rule.name,
+            rule_snapshot: { regions: rule.regions, categories: rule.categories, platforms: rule.platforms,
+              conditions: rule.conditions, schedule_time: rule.schedule_time },
+            source_url: rule.source_url || null, trigger: a.id === 'system' ? 'scheduler' : 'manual',
+            fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, error: null } });
+        this.store.insert('crawl_runs', run);
+
+        let notices = [];
+        if (fetcher) this.setCrawlFetcher(fetcher);
+        try {
+          notices = (await this._fetchPublicNotices(rule, day)) || [];
+        } catch (e) {
+          const failed = this.store.update('crawl_runs', run.id, orgId,
+            { status: 'failed', error: String(e.message || e) },
+            { actor: a.id, transitionKind: 'crawl_run', requestId });
+          out.push({ rule_id: rule.id, crawl_run_id: failed.id, error: failed.error });
+          continue;
+        }
+
+        const known = new Set(this.store.list('opportunities', orgId).map((o) => o.notice_fingerprint).filter(Boolean));
+        const stats = { fetched: notices.length, new_count: 0, duplicate_count: 0, filtered_out: 0 };
+        const collected = [];
+        for (const n of notices) {
+          const scope = matchScope(n, rule);
+          if (!scope.in_scope) { stats.filtered_out++; continue; }
+          const fp = noticeFingerprint(n);
+          if (known.has(fp)) { stats.duplicate_count++; continue; }
+          known.add(fp);
+          const o = this.collectOpportunity({ orgId,
+            title: n.title, platform: n.platform, region: n.region || '',
+            procurement_method: n.procurement_method || '', eval_method: n.eval_method || '',
+            budget: n.budget, deadline: n.deadline || null, source_url: n.source_url || null,
+            actor: a, requestId,
+            notice_fingerprint: fp, notice_no: n.notice_no || null, publish_date: n.publish_date || day,
+            crawl_run_id: run.id, crawl_date: day, crawl_rule_id: rule.id,
+            categories: scope.categories, category_labels: scope.categories.map((c) => CATEGORY_LABELS[c] || c),
+            source: 'daily_crawl' });
+          this.scoreOpportunityById(orgId, o.id, a, requestId);
+          const pooled = this.store.update('opportunities', o.id, orgId, { status: 'pooled' },
+            { actor: a.id, transitionKind: 'opportunity', requestId });
+          collected.push(pooled);
+          stats.new_count++;
+          this.runFeasibilityCheck(orgId, { opportunityId: o.id, ruleId: rule.id }, a, requestId);
+        }
+
+        const finished = this.store.update('crawl_runs', run.id, orgId,
+          { status: 'completed', ...stats, completed_at: now() },
+          { actor: a.id, transitionKind: 'crawl_run', requestId });
+        const brief = this._publishDailyBrief(orgId, { date: day, rule, crawlRun: finished, actor: a, requestId });
+        this.store.audit({ orgId, actor: a.id, action: 'daily_harvest', targetType: 'crawl_runs',
+          targetId: run.id, after: { crawl_date: day, ...stats, brief_id: brief.id }, requestId });
+        out.push({ rule_id: rule.id, crawl_run_id: run.id, brief_id: brief.id, ...stats, skipped: false });
+      }
+      return { date: day, runs: out };
+    },
+
+    /** 生成/刷新当日简报（同一天同一规则只保留一份，内容指纹留痕；口径为当日累计入库商机） */
+    _publishDailyBrief(orgId, { date, rule, crawlRun, actor, requestId }) {
+      const checks = this.store.list('feasibility_checks', orgId)
+        .filter((f) => f.rule_id === rule.id);
+      const dayOpps = this.store.list('opportunities', orgId)
+        .filter((o) => o.crawl_date === date && o.crawl_rule_id === rule.id);
+      const dayItems = checks.filter((f) => dayOpps.some((o) => o.id === f.opportunity_id));
+      const pick = (v) => dayItems.filter((f) => f.verdict === v).map((f) => ({
+        opportunity_id: f.opportunity_id, title: f.title, verdict: f.verdict,
+        verdict_label: f.verdict_label, reasons: f.reasons,
+      }));
+      const payload = {
+        date, rule_id: rule.id, rule_name: rule.name,
+        regions: rule.regions, categories: rule.categories, platforms: rule.platforms,
+        conditions_snapshot: rule.conditions, schedule_time: rule.schedule_time,
+        crawl_run_id: crawlRun.id, stats: {
+          fetched: crawlRun.fetched, new_count: crawlRun.new_count,
+          duplicate_count: crawlRun.duplicate_count, filtered_out: crawlRun.filtered_out,
+        },
+        recommended: pick('recommended'), review: pick('review'), not_recommended: pick('not_recommended'),
+        published_at: now(),
+      };
+      const brief_sha256 = sha256(JSON.stringify({ ...payload, published_at: null }));
+      const existing = this.store.list('daily_briefs', orgId)
+        .find((b) => b.date === date && b.rule_id === rule.id);
+      const data = { ...payload, brief_sha256, status: 'published' };
+      let e;
+      if (existing) e = this.store.update('daily_briefs', existing.id, orgId, data,
+        { actor: actor.id, requestId });
+      else {
+        e = createEntity({ prefix: 'brf', orgId, status: 'published', createdBy: actor.id, data });
+        this.store.insert('daily_briefs', e);
+      }
+      return e;
+    },
+
+    listCrawlRuns(orgId, actor, { date } = {}) {
+      this.assertPermission(actor, 'harvest:read');
+      let rows = this.store.list('crawl_runs', orgId);
+      if (date) rows = rows.filter((r) => r.crawl_date === date);
+      return rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    },
+
+    /** 定时展示：最新简报 / 指定日期简报 / 简报列表 */
+    getLatestBrief(orgId, actor, { date } = {}) {
+      this.assertPermission(actor, 'harvest:read');
+      let rows = this.store.list('daily_briefs', orgId);
+      if (date) rows = rows.filter((b) => b.date === date);
+      return rows.sort((a, b) => String(b.date).localeCompare(String(a.date)))[0] || null;
+    },
+
+    listDailyBriefs(orgId, actor) {
+      this.assertPermission(actor, 'harvest:read');
+      return this.store.list('daily_briefs', orgId)
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    },
+  });
+}
+
+module.exports = {
+  attachHarvest, CATEGORY_LABELS, DEFAULT_CONDITIONS, DEFAULT_SCHEDULE_TIME,
+  harvestDate, noticeFingerprint, matchScope, evaluateFeasibility, readLocalSource,
+};

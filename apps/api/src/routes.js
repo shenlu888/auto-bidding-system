@@ -237,6 +237,34 @@ function buildRoutes(domain) {
   reg('GET', `${P}/management-dashboard`, ({ orgId, actor, url }) =>
     domain.getManagementDashboard(orgId, actor, { asOf: url.searchParams.get('as_of') || undefined }));
 
+  // Phase 5 · 每日自动采集与参与可行性甄选
+  reg('GET', `${P}/harvest/config`, ({ actor }) => domain.harvestConfig(actor));
+  reg('GET', `${P}/crawl-rules`, ({ orgId, actor }) => domain.listCrawlRules(orgId, actor));
+  reg('POST', `${P}/crawl-rules`, ({ orgId, body, actor, requestId }) =>
+    domain.upsertCrawlRule({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
+  reg('POST', `${P}/crawl-rules/:id/toggle`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.toggleCrawlRule(orgId, pathname.split('/')[4], body.enabled !== false,
+      { ...actor, requestId }, requestId), true);
+  // 触发当日采集（异步：可能走 HTTP 公开源，故路由非幂等，领域层按 日期+规则 自行幂等）
+  reg('POST', `${P}/crawl-runs/trigger`, ({ orgId, body, actor, requestId }) =>
+    domain.runDailyHarvest(orgId, { date: body.date, ruleId: body.rule_id || body.ruleId,
+      force: body.force === true, actor: { ...actor, requestId }, requestId }));
+  reg('GET', `${P}/crawl-runs`, ({ orgId, actor, url }) =>
+    domain.listCrawlRuns(orgId, actor, { date: url.searchParams.get('date') || undefined }));
+  reg('GET', `${P}/daily-briefs/latest`, ({ orgId, actor, url }) =>
+    domain.getLatestBrief(orgId, actor, { date: url.searchParams.get('date') || undefined }));
+  reg('GET', `${P}/daily-briefs`, ({ orgId, actor }) => domain.listDailyBriefs(orgId, actor));
+  reg('GET', `${P}/feasibility-checks`, ({ orgId, actor, url }) =>
+    domain.listFeasibilityChecks(orgId, actor, {
+      verdict: url.searchParams.get('verdict') || undefined,
+      status: url.searchParams.get('status') || undefined,
+    }));
+  reg('POST', `${P}/feasibility-checks`, ({ orgId, body, actor, requestId }) =>
+    domain.runFeasibilityCheck(orgId, { opportunityId: body.opportunity_id || body.opportunityId,
+      ruleId: body.rule_id || body.ruleId }, { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/feasibility-checks/:id/confirm`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.confirmFeasibility(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
+
   // 审计日志
   reg('GET', `${P}/audit-logs`, ({ orgId, actor, url }) =>
     domain.listAudit(orgId, actor, {

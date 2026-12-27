@@ -64,6 +64,11 @@ class Store {
       param_responses: {},
       check_reports: {},
       export_packages: {},
+      // Phase 5：每日自动采集与参与可行性甄选
+      crawl_rules: {},
+      crawl_runs: {},
+      daily_briefs: {},
+      feasibility_checks: {},
       audit_logs: [],
       idempotency: {},
     };

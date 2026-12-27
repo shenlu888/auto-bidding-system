@@ -119,12 +119,17 @@ main{max-width:1420px;width:100%;margin:0 auto;padding:18px 24px 42px}
   border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:var(--glow);position:relative;overflow:hidden}
 .hero-strip::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;
   background:linear-gradient(180deg,var(--brand-2),var(--violet))}
-.hero-txt{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.hero-txt{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;flex:1;min-width:0}
 .hero-txt b{font-size:16px;letter-spacing:.4px}
 .hero-txt small{color:var(--sub);font-size:11.5px}
 .hero-tag{font-family:var(--mono);font-size:9.5px;font-weight:800;letter-spacing:1.4px;color:var(--brand-2);
   border:1px solid var(--line-strong);padding:2px 7px;border-radius:4px;background:rgba(56,189,248,.08)}
-.hero-actions{display:flex;gap:8px}
+.hero-actions{display:flex;gap:8px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.hero-actions button{white-space:nowrap}
+.hero-actions input[type="date"]{background:var(--input);color:var(--ink);border:1px solid var(--line);
+  border-radius:7px;padding:6px 9px;font-family:inherit;font-size:12px;outline:none;color-scheme:dark}
+html[data-theme="light"] .hero-actions input[type="date"]{color-scheme:light}
+.hero-actions input[type="date"]:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
 .todo-wrap{overflow:hidden;transition:max-height .28s ease,opacity .2s}
 .todo-wrap.expanded{max-height:900px;opacity:1;margin-bottom:16px}
 .todo-wrap:not(.expanded){max-height:0;opacity:0;margin-bottom:0}
@@ -249,6 +254,52 @@ details summary{outline:none}
 .cmd-item .ci{width:18px;text-align:center;color:var(--brand-2)}
 .cmd-item .cg{margin-left:auto;font-size:10px;color:var(--muted);font-family:var(--mono)}
 .cmd-foot{display:flex;gap:14px;padding:8px 16px;border-top:1px solid var(--line);font-size:10.5px;color:var(--muted);font-family:var(--mono)}
+
+/* ===== Phase 5：每日采集简报、条件甄选与规则 ===== */
+.home-brief{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 14px;margin:0 0 12px;
+  border:1px solid var(--line-strong);border-radius:var(--r);
+  background:linear-gradient(90deg,var(--brand-soft),transparent 78%);font-size:12.5px;color:var(--sub)}
+.home-brief .hb-tag{font-family:var(--mono);font-size:10px;font-weight:800;letter-spacing:.6px;color:var(--brand);
+  border:1px solid var(--line-strong);border-radius:5px;padding:2px 7px}
+.home-brief b{color:var(--ink)}
+.home-brief .hb-num{font-family:var(--mono);font-size:15px;font-weight:800;color:var(--brand-2)}
+.home-brief .hb-link{margin-left:auto;cursor:pointer;color:var(--brand);font-weight:700}
+.harvest-note{font-size:11.5px;color:var(--muted);margin:0 0 12px;padding-left:2px}
+.harvest-form{flex-wrap:wrap;gap:7px}
+.brief-box{padding:2px 0}
+.brief-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:9px}
+.brief-head .bt{font-size:14px;font-weight:800;color:var(--ink)}
+.brief-head .bs{font-family:var(--mono);font-size:10px;color:var(--muted);margin-left:auto}
+.brief-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.brief-stat{border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--card)}
+.brief-stat .n{font-family:var(--mono);font-size:19px;font-weight:800;color:var(--brand-2);line-height:1.2}
+.brief-stat .l{font-size:10.5px;color:var(--sub)}
+.brief-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.brief-col{border:1px solid var(--line);border-radius:9px;padding:8px;background:var(--card);min-height:64px}
+.brief-col h5{font-size:11px;font-weight:800;margin-bottom:6px;display:flex;gap:6px;align-items:center}
+.brief-col.rec h5{color:var(--teal)}
+.brief-col.rev h5{color:var(--amber)}
+.brief-col.no h5{color:var(--red)}
+.brief-col .bi{font-size:11px;color:var(--sub);padding:3px 0;border-bottom:1px dashed var(--line);cursor:default}
+.brief-col .bi:last-child{border-bottom:none}
+.brief-col .empty{font-size:11px;color:var(--muted)}
+.fea-verdict{display:inline-block;font-size:10px;font-weight:800;padding:2px 7px;border-radius:5px;
+  border:1px solid var(--line-strong);white-space:nowrap}
+.fea-verdict.recommended{color:var(--teal);border-color:rgba(45,212,191,.5);background:rgba(45,212,191,.1)}
+.fea-verdict.review{color:var(--amber);border-color:rgba(251,191,36,.5);background:rgba(251,191,36,.1)}
+.fea-verdict.not_recommended{color:var(--red);border-color:rgba(251,113,133,.45);background:rgba(251,113,133,.09)}
+.cond-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.cond-item{font-size:10.5px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);color:var(--sub);font-family:var(--mono)}
+.cond-item.pass{color:var(--teal);border-color:rgba(45,212,191,.4)}
+.cond-item.fail{color:var(--red);border-color:rgba(251,113,133,.45);background:rgba(251,113,133,.07)}
+.cond-item.hard{font-weight:800}
+.rule-row{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.rule-row .rr-main{flex:1;min-width:220px}
+.rule-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.rule-tag{font-size:10px;font-family:var(--mono);padding:1px 6px;border-radius:4px;background:var(--brand-soft);color:var(--brand)}
+.run-meta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+.harvest-live{display:inline-flex;align-items:center;gap:6px;color:var(--teal);font-size:11px;font-weight:700}
+@media(max-width:900px){.brief-stats{grid-template-columns:repeat(2,1fr)}.brief-cols{grid-template-columns:1fr}}
 
 /* 窄屏：侧栏抽屉化 */
 @media(max-width:720px){

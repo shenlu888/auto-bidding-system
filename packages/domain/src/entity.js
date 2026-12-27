@@ -160,6 +160,21 @@ const STATE_MACHINES = Object.freeze({
     archived: [],
     cancelled: [],
   },
+  // Phase 5：每日自动采集规则 / 采集批次 / 参与可行性甄选
+  crawl_rule: {
+    active: ['paused'],
+    paused: ['active'],
+  },
+  crawl_run: {
+    running: ['completed', 'failed'],
+    failed: ['running'],
+    completed: [],
+  },
+  feasibility_check: {
+    pending: ['confirmed', 'waived'],
+    confirmed: [],
+    waived: [],
+  },
 });
 
 function assertTransition(kind, from, to) {

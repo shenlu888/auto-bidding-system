@@ -169,6 +169,72 @@ if (domain.listExportPackages(orgId, actor).length === 0) {
   console.log(`[seed] phase4 6.11 export: ${pkg.id} -> ${exported.status} (nodes ${pkg.stats.nodes}, evidence ${pkg.stats.evidence}); blocked preview ${blockedPreview.id} can_export=${blockedPreview.gate.can_export}`);
 }
 
+// Phase 5 · 每日自动采集与参与可行性甄选演示数据（幂等）
+const fs = require('node:fs');
+const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const srcFile = path.join(dataDir, 'crawl_sources.json');
+if (!fs.existsSync(srcFile)) {
+  const N = (title, platform, region, procurement_method, eval_method, budget,
+    notice_no, day_offset, deadline_offset_days, extra = {}) => ({
+    title, platform, region, procurement_method, eval_method, budget,
+    notice_no, day_offset, deadline_offset_days,
+    source_url: `https://public.example.com/notices/${notice_no}`, ...extra,
+  });
+  const NOTICES = [
+    N('2026年度宣传物料及条幅定点采购', '合肥优质采', '安徽合肥', '竞争性谈判', '综合评分', 1180000, 'HF-2026-001', 0, 21),
+    N('政务服务中心标识标牌制作项目', '合肥优质采', '安徽合肥', '商务谈判', '综合评分', 680000, 'HF-2026-002', 0, 16),
+    N('园区导视系统及门头标牌采购', '安徽省公共资源交易中心', '安徽合肥', '竞争性磋商', '综合评分', 420000, 'AH-2026-003', 0, 12),
+    N('户外媒体广告投放及网络推广服务', '中国政府采购网', '上海', '公开招标', '最低评标价', 900000, 'GG-2026-004', 0, 30), // 噪声：应被过滤
+    N('2026年度宣传物料及条幅定点采购', '合肥优质采', '安徽合肥', '竞争性谈判', '综合评分', 1180000, 'HF-2026-001', 0, 21), // 同批次重复：应被去重
+    N('文明城市创建宣传展板及横幅制作', '合肥优质采', '安徽合肥', '竞争性谈判', '综合评分', 560000, 'HF-2026-006', 1, 18),
+    N('宣传册与折页印刷服务采购', '安徽省公共资源交易中心', '安徽芜湖', '询价', '性价比', 260000, 'AH-2026-007', 1, 9),
+    N('江苏园区导视标牌采购', '江苏公共资源交易中心', '江苏南京', '公开招标', '综合评分', 780000, 'JS-2026-008', 1, 25), // 区域外：应被过滤
+    N('办公印刷品及名片定点采购', '合肥优质采', '安徽合肥', '询价', '综合评分', 320000, 'HF-2026-009', 2, 14),
+    N('会展物料及易拉宝制作采购', '安徽合肥公共资源交易中心', '安徽合肥', '竞争性磋商', '综合评分', 470000, 'HF-2026-010', 2, 2), // 时间不足：需复核
+    N('文化墙及氛围布置写真喷绘', '安徽省公共资源交易中心', '安徽合肥', '公开招标', '性价比', 640000, 'AH-2026-011', 3, 20),
+    N('年度宣传品海报及单页印刷', '中国政府采购网', '安徽合肥', '公开招标', '最低评标价', 180000, 'GG-2026-012', 3, 15), // 平台梯队 3 / 低分：需复核
+    N('标识标牌及工牌制作零星采购', '合肥优质采', '安徽合肥', '商务谈判', '综合评分', 150000, 'HF-2026-013', 4, 10),
+    N('户外广告喷绘及写真制作服务', '合肥优质采', '安徽合肥', '竞争性谈判', '综合评分', 520000, 'HF-2026-014', 5, 19),
+    N('导视系统升级及标牌维护', '安徽省公共资源交易中心', '安徽合肥', '竞争性磋商', '性价比', 880000, 'AH-2026-015', 6, 22),
+  ];
+  fs.writeFileSync(srcFile, JSON.stringify({ baseline_date: today, cycle_days: 7, notices: NOTICES }, null, 2), 'utf8');
+  console.log(`[seed] phase5 public source: ${NOTICES.length} notices -> ${srcFile}`);
+}
+
+if (domain.listCrawlRules(orgId, actor).length === 0) {
+  domain.upsertCrawlRule({ orgId, name: '合肥及安徽 · 广告制作类每日采集',
+    regions: ['合肥', '安徽'], categories: ['material', 'banner', 'sign', 'print'],
+    platforms: ['合肥优质采', '安徽合肥公共资源交易中心', '安徽省公共资源交易中心', '中国政府采购网'],
+    schedule_time: '08:30',
+    conditions: { min_score: 65, min_budget: 50000, max_budget: 0, max_tier: 2, min_days_to_deadline: 3 },
+    actor });
+  const pausedRule = domain.upsertCrawlRule({ orgId, name: '长三角周边 · 标牌标识专题（默认停用）',
+    regions: ['江苏', '浙江', '上海'], categories: ['sign', 'card'],
+    platforms: ['江苏公共资源交易中心', '浙江公共资源交易中心', '上海公共资源交易中心'],
+    schedule_time: '09:00', actor });
+  domain.toggleCrawlRule(orgId, pausedRule.id, false, actor);
+  console.log('[seed] phase5 crawl rules: 2 (1 active, 1 paused)');
+}
+
 const mgmt = domain.getManagementDashboard(orgId, actor);
 console.log('[seed] phase4 6.13 metrics:', JSON.stringify(mgmt.kpis));
-console.log('[seed] dashboard:', JSON.stringify(domain.dashboard(orgId, actor)));
+
+(async () => {
+  const r = await domain.runDailyHarvest(orgId, { date: today, actor });
+  // 补两类甄选样本：历史商机「截止日期未知 → 需人工复核」「投放/媒体噪声 → 不建议参与」
+  const active = domain.listCrawlRules(orgId, actor).find((x) => x.status === 'active');
+  if (active) {
+    const checked = new Set(domain.listFeasibilityChecks(orgId, actor).map((f) => f.opportunity_id));
+    for (const title of ['政务中心数码印刷及单页折页采购', '户外媒体广告投放及网络推广服务']) {
+      const o = domain.listOpportunities(orgId, actor).find((x) => x.title === title);
+      if (o && !checked.has(o.id)) {
+        const f = domain.runFeasibilityCheck(orgId, { opportunityId: o.id, ruleId: active.id }, actor);
+        console.log(`[seed] phase5 sample check: ${f.verdict_label} - ${title}`);
+      }
+    }
+  }
+  const brief = domain.getLatestBrief(orgId, actor, { date: today });
+  console.log('[seed] phase5 harvest:', JSON.stringify(r.runs));
+  console.log(`[seed] phase5 brief: ${brief ? brief.id : 'none'} recommended=${brief ? brief.recommended.length : 0} review=${brief ? brief.review.length : 0}`);
+  console.log('[seed] dashboard:', JSON.stringify(domain.dashboard(orgId, actor)));
+})().catch((e) => { console.error('[seed] phase5 harvest failed:', e.message); process.exitCode = 1; });

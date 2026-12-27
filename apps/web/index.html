@@ -29,6 +29,7 @@
 
       <div class="nav-group">
         <div class="nav-group-title">商机决策</div>
+        <button data-nav="harvest" class="new"><span class="ni">⛏</span>每日商机简报</button>
         <button data-nav="radar"><span class="ni">◎</span>商机雷达</button>
         <button data-nav="decision"><span class="ni">◧</span>决策依据</button>
       </div>
@@ -108,6 +109,9 @@
             <button class="ghost" id="homeRefresh" title="刷新待办与指标">↻ 刷新</button>
           </div>
         </div>
+
+        <!-- 定时展示：每日商机简报摘要（前端每 60 秒自动刷新） -->
+        <div id="homeBrief" class="home-brief">正在加载今日简报…</div>
 
         <div id="todoWrap" class="todo-wrap expanded">
           <div class="todo-grid" id="todoBox"></div>
@@ -234,6 +238,58 @@
           <button id="collectOpp">采集评分</button>
         </div>
         <div id="opportunitiesList" class="list"></div>
+      </section>
+
+      <section id="panel-harvest" class="panel">
+        <div class="hero-strip">
+          <div class="hero-txt"><span class="hero-tag">DAILY HARVEST · 定时展示</span><b>按日自动采集与参与可行性甄选</b><small id="harvestClock">调度加载中…</small></div>
+          <div class="hero-actions">
+            <input id="briefDate" type="date" title="选择简报日期">
+            <button class="ghost" id="refreshHarvest" title="刷新简报与甄选结果">↻ 刷新简报</button>
+            <button id="triggerHarvest" title="按当前日期触发一次自动采集">⛏ 立即采集</button>
+          </div>
+        </div>
+        <div class="harvest-note">仅采集公开招标信息 · 区域范围 / 同类型品类 / 条件甄选均为系统建议，是否参与由人工确认 · 每日定时自动生成简报</div>
+
+        <div class="home-grid">
+          <div class="home-card">
+            <div class="home-card-hd"><b>当日简报</b><span class="hd-sub" id="briefDateLabel">—</span></div>
+            <div id="briefBox" class="brief-box">加载中…</div>
+          </div>
+          <div class="home-card">
+            <div class="home-card-hd"><b>采集规则</b><span class="hd-sub">区域 / 同类型 / 每日时间 / 甄选条件</span></div>
+            <div class="bar harvest-form">
+              <input id="ruleName" placeholder="规则名称">
+              <input id="ruleRegions" placeholder="区域（逗号分隔，如 合肥,安徽）">
+              <input id="ruleCategories" placeholder="品类 key（material,banner,sign,print,card）">
+              <input id="rulePlatforms" placeholder="平台（逗号分隔，可留空）">
+              <input id="ruleTime" placeholder="08:30" style="width:78px">
+              <input id="ruleMinScore" type="number" placeholder="最低分" style="width:88px">
+              <input id="ruleMinBudget" type="number" placeholder="最低预算" style="width:98px">
+              <input id="ruleMinDays" type="number" placeholder="最少剩余天" style="width:98px">
+              <button id="addCrawlRule">新建规则</button>
+            </div>
+            <div id="crawlRuleBox" class="list"></div>
+          </div>
+        </div>
+
+        <div class="home-grid">
+          <div class="home-card">
+            <div class="home-card-hd"><b>参与可行性甄选</b><span class="hd-sub">逐条条件明细 + 人工决议留痕</span></div>
+            <div class="bar">
+              <select id="feaVerdict"><option value="">全部结论</option><option value="recommended">建议参与</option><option value="review">需人工复核</option><option value="not_recommended">不建议参与</option></select>
+              <select id="feaStatus"><option value="">全部状态</option><option value="pending">待决议</option><option value="confirmed">已确认参与</option><option value="waived">已放弃</option></select>
+              <button id="refreshFea" class="ghost">↻ 筛选</button>
+            </div>
+            <div id="feasibilityBox" class="list"></div>
+          </div>
+          <div class="home-card">
+            <div class="home-card-hd"><b>按日采集批次</b><span class="hd-sub">去重 / 过滤 / 入库留痕</span></div>
+            <div id="crawlRunBox" class="list"></div>
+            <div class="home-card-hd" style="margin-top:10px"><b>历史简报</b><span class="hd-sub">每日快照</span></div>
+            <div id="briefHistoryBox" class="list"></div>
+          </div>
+        </div>
       </section>
 
       <section id="panel-company" class="panel">

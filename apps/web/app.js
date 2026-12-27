@@ -38,7 +38,7 @@ function badge(status) {
 
 // ---------- 侧栏导航与直达交互 ----------
 const NAV_LABELS = {
-  home: '总览与待办', metrics: '管理驾驶舱', radar: '商机雷达', decision: '决策依据', projects: '项目管理',
+  home: '总览与待办', metrics: '管理驾驶舱', harvest: '每日商机简报', radar: '商机雷达', decision: '决策依据', projects: '项目管理',
   files: '文件中心', parse: '解析任务', elements: '招标要素', company: '公司资料库',
   knowledge: '企业知识库', estimate: '报价测算器', quotes: '报价中心', compile: '智能编制',
   approval: '人工审批', response: '参数响应与偏离', check: '导出前检查', assembly: '组装与导出',
@@ -81,6 +81,8 @@ function renderHome(d) {
     ['检查阻断', d.check_blocked, 'check', d.check_blocked ? 'alert' : ''],
     ['组装导出', d.export_packages, 'assembly', d.export_done ? 'teal' : ''],
     ['递交包', d.submission_packets, 'delivery'],
+    ['今日新采', d.today_new_opportunities, 'harvest', d.today_new_opportunities ? 'teal' : ''],
+    ['待甄选', d.feasibility_pending, 'harvest', d.feasibility_pending ? 'warn' : ''],
     ['到期提醒', d.due_reminders, 'delivery', d.due_reminders ? 'warn' : ''],
     ['管理驾驶舱', d.overdue_tasks, 'metrics', d.overdue_tasks ? 'warn' : ''],
   ];
@@ -97,6 +99,7 @@ function renderHome(d) {
     ['到期开标提醒', d.due_reminders, 'delivery', 'amber', '立即处理'],
     ['解析待办任务', d.parse_tasks.pending, 'parse', 'teal', '查看进度'],
     ['CA 递交包', d.submission_packets, 'delivery', 'teal', '递交归档'],
+    ['待甄选参与可行性', d.feasibility_pending, 'harvest', 'violet', '条件甄选'],
     ['待导出组装包', d.export_packages - d.export_done, 'assembly', 'violet', '门禁导出'],
     ['S 级商机', d.opportunities_s, 'radar', '', '评估跟进'],
   ];
@@ -114,6 +117,7 @@ function renderHome(d) {
     ['➤', '检查递交门禁', 'delivery', null, 'checkReadiness'],
     ['✓', '人工审批流', 'approval'],
     ['▤', '参数响应录入', 'response', 'respName'],
+    ['⛏', '每日采集简报', 'harvest'],
     ['▥', '管理驾驶舱', 'metrics'],
   ];
   document.getElementById('quickBox').innerHTML = quicks.map(([qi, label, go, focus, act]) =>
@@ -258,11 +262,111 @@ async function loadAudit() {
       <div class="meta">操作人 ${esc(l.actor)} · ${esc(l.created_at)} · ${esc(l.request_id || '')}</div></div></div>`).join('') : '<div class="empty">暂无审计记录</div>';
 }
 
+// ---------- Phase 5：每日自动采集简报与参与可行性甄选 ----------
+let harvestCfgCache = null;
+function harvestToday() {
+  return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+}
+function selectedBriefDate() {
+  const el = document.getElementById('briefDate');
+  if (el && el.value) return el.value;
+  const d = harvestToday();
+  if (el) el.value = d;
+  return d;
+}
+function condTags(f) {
+  return (f.conditions || []).map((c) =>
+    `<span class="cond-item ${c.passed ? 'pass' : 'fail'} ${c.level === 'hard' ? 'hard' : ''}" title="要求：${esc(c.expected)}">${c.passed ? '✓' : '✕'} ${esc(c.label)}：${esc(c.actual)}</span>`).join('');
+}
+function briefItems(items) {
+  return items && items.length ? items.map((x) =>
+    `<div class="bi" title="${esc((x.reasons || []).join('；'))}">${esc(x.title)}</div>`).join('')
+    : '<div class="empty">无</div>';
+}
+function renderHomeBrief(brief, pending, date) {
+  const el = document.getElementById('homeBrief');
+  if (!brief) {
+    el.innerHTML = `<span class="hb-tag">DAILY BRIEF</span><b>${esc(date)}</b> 暂无简报，可在「每日商机简报」中立即采集 <span class="hb-link" data-go="harvest">查看简报 ›</span>`;
+    return;
+  }
+  el.innerHTML = `<span class="hb-tag">DAILY BRIEF</span><b>${esc(date)} 每日商机简报</b>` +
+    ` · 新采 <span class="hb-num">${brief.stats.new_count}</span>` +
+    ` · 建议参与 <span class="hb-num">${brief.recommended.length}</span>` +
+    ` · 待复核 <span class="hb-num">${brief.review.length}</span>` +
+    ` · 待人工决议 <span class="hb-num">${pending}</span>` +
+    `<span class="hb-link" data-go="harvest">查看简报 ›</span>`;
+}
+
+async function loadHarvest() {
+  const date = selectedBriefDate();
+  const v = document.getElementById('feaVerdict').value;
+  const s = document.getElementById('feaStatus').value;
+  const q = [v ? 'verdict=' + encodeURIComponent(v) : '', s ? 'status=' + encodeURIComponent(s) : '']
+    .filter(Boolean).join('&');
+  const [cfg, rules, brief, runs, briefs, checks, pendingChecks] = await Promise.all([
+    api('GET', '/harvest/config'),
+    api('GET', '/crawl-rules'),
+    api('GET', '/daily-briefs/latest?date=' + date),
+    api('GET', '/crawl-runs'),
+    api('GET', '/daily-briefs'),
+    api('GET', '/feasibility-checks' + (q ? '?' + q : '')),
+    api('GET', '/feasibility-checks?status=pending'),
+  ]);
+  harvestCfgCache = cfg;
+  const clock = document.getElementById('harvestClock');
+  clock.innerHTML = `每日 ${esc(cfg.default_schedule_time)} (UTC+8) 自动采集 · 调度${cfg.scheduler_enabled ? '已启用' : '已关闭'}` +
+    ` · <span class="harvest-live">● 每 60 秒自动刷新</span> · 刷新于 ${new Date().toLocaleTimeString('zh-CN')}`;
+  document.getElementById('briefDateLabel').textContent = brief
+    ? `${date} · 指纹 ${brief.brief_sha256.slice(0, 12)}` : `${date} · 暂无简报`;
+  renderHomeBrief(brief, pendingChecks.length, date);
+
+  document.getElementById('briefBox').innerHTML = brief ? `
+    <div class="brief-head"><span class="bt">${esc(brief.rule_name)}</span><span class="bs">${esc(date)} · ${esc(brief.crawl_run_id)}</span></div>
+    <div class="brief-stats">${[
+      ['抓取公告', brief.stats.fetched], ['新入库', brief.stats.new_count],
+      ['重复去重', brief.stats.duplicate_count], ['范围外过滤', brief.stats.filtered_out],
+    ].map(([l, n]) => `<div class="brief-stat"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('')}</div>
+    <div class="brief-cols">
+      <div class="brief-col rec"><h5>✓ 建议参与 ${brief.recommended.length}</h5>${briefItems(brief.recommended)}</div>
+      <div class="brief-col rev"><h5>◐ 需人工复核 ${brief.review.length}</h5>${briefItems(brief.review)}</div>
+      <div class="brief-col no"><h5>✕ 不建议参与 ${brief.not_recommended.length}</h5>${briefItems(brief.not_recommended)}</div>
+    </div>` : '<div class="empty">该日期暂无简报，点击「立即采集」生成当日采集与甄选结果</div>';
+
+  document.getElementById('crawlRuleBox').innerHTML = rules.length ? rules.map((r) => `
+    <div class="row"><div class="main-info"><b>${esc(r.name)}</b> ${badge(r.status)}
+      <div class="meta">每日 ${esc(r.schedule_time)} · 甄选条件：≥${r.conditions.min_score}分 / ≥¥${r.conditions.min_budget} / ≤第${r.conditions.max_tier}梯队 / 剩余≥${r.conditions.min_days_to_deadline}天</div>
+      <div class="rule-tags">${(r.regions || []).map((x) => `<span class="rule-tag">区域 ${esc(x)}</span>`).join('')}
+        ${(r.categories || []).map((x) => `<span class="rule-tag">同类 ${esc(cfg.category_labels[x] || x)}</span>`).join('')}
+        ${(r.platforms || []).map((x) => `<span class="rule-tag">${esc(x)}</span>`).join('')}</div></div>
+      <div class="act"><button data-ruletoggle="${r.id}" data-enabled="${r.status === 'active' ? 'false' : 'true'}" class="sub">${r.status === 'active' ? '停用' : '启用'}</button></div></div>`).join('')
+    : '<div class="empty">暂无采集规则，请在上方新建</div>';
+
+  document.getElementById('crawlRunBox').innerHTML = runs.length ? runs.slice(0, 12).map((r) => `
+    <div class="row"><div class="main-info"><b>${esc(r.crawl_date)} · ${esc(r.rule_name)}</b> ${badge(r.status)}
+      <div class="run-meta">触发 ${esc(r.trigger)} · 抓取 ${r.fetched} / 新入库 ${r.new_count} / 去重 ${r.duplicate_count} / 过滤 ${r.filtered_out} · ${esc(r.created_at)}</div></div></div>`).join('')
+    : '<div class="empty">暂无采集批次</div>';
+
+  document.getElementById('briefHistoryBox').innerHTML = briefs.length ? briefs.slice(0, 12).map((b) => `
+    <div class="row"><div class="main-info"><b>${esc(b.date)}</b> <span class="meta">${esc(b.rule_name)}</span>
+      <div class="meta">新采 ${b.stats.new_count} · 建议 ${b.recommended.length} · 复核 ${b.review.length} · 指纹 ${esc(b.brief_sha256.slice(0, 12))}</div></div></div>`).join('')
+    : '<div class="empty">暂无历史简报</div>';
+
+  document.getElementById('feasibilityBox').innerHTML = checks.length ? checks.map((f) => `
+    <div class="row"><div class="main-info"><span class="fea-verdict ${f.verdict}">${esc(f.verdict_label)}</span> <b>${esc(f.title)}</b> ${badge(f.status)}
+      <div class="meta">规则 ${esc(f.rule_id)} · 甄选于 ${esc(f.evaluated_at)} · ${f.decision ? '人工决议：' + esc(f.decision) + (f.decision_note ? '（' + esc(f.decision_note) + '）' : '') : '待人工决议'}</div>
+      <div class="cond-list">${condTags(f)}</div>
+      <div class="note">${esc((f.reasons || []).join('；') || '全部条件通过，系统建议参与（仍需人工确认）')}</div></div>
+      <div class="act">${f.status === 'pending'
+        ? `<button data-feadecision="participate" data-id="${f.id}">确认参与</button><button data-feadecision="drop" data-id="${f.id}" class="sub">放弃</button>`
+        : ''}<button data-feaagain="${f.opportunity_id}" data-rule="${f.rule_id}" class="sub">重甄选</button></div></div>`).join('')
+    : '<div class="empty">暂无甄选结果，可先「立即采集」或对商机重新甄选</div>';
+}
+
 async function refreshAll() {
   const tasks = [loadDashboard, loadProjects, loadFiles, loadParse, loadElements, loadQuotes,
     loadEstimates, loadKnowledge, loadOpportunities, loadCompany, loadSections, loadApprovals,
     loadDelivery, loadSubmissionPackets, loadParamResponses, loadCheckReports, loadAssembly,
-    loadMetrics, loadAudit];
+    loadMetrics, loadAudit, loadHarvest];
   for (const fn of tasks) {
     try { await fn(); } catch (e) { toast(`${fn.name}: ${e.message}`, true); }
   }
@@ -1082,4 +1186,72 @@ document.getElementById('refreshMetrics').addEventListener('click', () =>
 })();
 
 document.getElementById('refreshAudit').addEventListener('click', loadAudit);
+
+// ---------- Phase 5 交互：立即采集 / 简报刷新 / 规则 / 甄选决议 / 定时展示 ----------
+document.getElementById('triggerHarvest').addEventListener('click', async () => {
+  try {
+    const r = await api('POST', '/crawl-runs/trigger', { date: selectedBriefDate() });
+    const total = r.runs.reduce((s, x) => s + (x.new_count || 0), 0);
+    toast(`采集完成：${r.date} · ${r.runs.length} 条规则 · 新入库 ${total} 条`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+document.getElementById('refreshHarvest').addEventListener('click', () =>
+  loadHarvest().catch((e) => toast(e.message, true)));
+document.getElementById('briefDate').addEventListener('change', () =>
+  loadHarvest().catch((e) => toast(e.message, true)));
+document.getElementById('refreshFea').addEventListener('click', () =>
+  loadHarvest().catch((e) => toast(e.message, true)));
+
+document.getElementById('addCrawlRule').addEventListener('click', async () => {
+  const list = (id) => document.getElementById(id).value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  const name = document.getElementById('ruleName').value.trim();
+  if (!name) return toast('请输入规则名称', true);
+  const body = {
+    name, regions: list('ruleRegions'), categories: list('ruleCategories'),
+    platforms: list('rulePlatforms'), schedule_time: document.getElementById('ruleTime').value.trim() || '08:30',
+    conditions: {
+      min_score: Number(document.getElementById('ruleMinScore').value) || 65,
+      min_budget: Number(document.getElementById('ruleMinBudget').value) || 0,
+      min_days_to_deadline: Number(document.getElementById('ruleMinDays').value) || 3,
+      max_tier: 2,
+    },
+  };
+  try {
+    await api('POST', '/crawl-rules', body);
+    document.getElementById('ruleName').value = '';
+    toast('采集规则已创建');
+    await loadHarvest();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('crawlRuleBox').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-ruletoggle]');
+  if (!b) return;
+  try {
+    await api('POST', `/crawl-rules/${b.dataset.ruletoggle}/toggle`, { enabled: b.dataset.enabled === 'true' });
+    toast(b.dataset.enabled === 'true' ? '规则已启用' : '规则已停用');
+    await loadHarvest();
+  } catch (err) { toast(err.message, true); }
+});
+
+document.getElementById('feasibilityBox').addEventListener('click', async (e) => {
+  const dec = e.target.closest('button[data-feadecision]');
+  const again = e.target.closest('button[data-feaagain]');
+  try {
+    if (dec) {
+      await api('POST', `/feasibility-checks/${dec.dataset.id}/confirm`, { decision: dec.dataset.feadecision });
+      toast(dec.dataset.feadecision === 'participate' ? '已记录人工决议：参与' : '已记录人工决议：放弃');
+      await loadHarvest();
+    } else if (again) {
+      await api('POST', '/feasibility-checks', { opportunity_id: again.dataset.feaagain, rule_id: again.dataset.rule });
+      toast('已按当前条件重新甄选');
+      await loadHarvest();
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+// 定时展示：每 60 秒自动刷新首屏简报摘要与简报面板（不打扰其它面板）
+setInterval(() => { loadHarvest().catch(() => {}); }, 60000);
+
 refreshAll();

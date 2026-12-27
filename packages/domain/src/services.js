@@ -9,7 +9,7 @@ const {
 /** 角色权限矩阵：对齐《开发前准备总文件 V2.0》第 4 章 9 类角色 */
 const BID_LEAD_PERMS = ['project:*', 'file:*', 'parse:*', 'element:*', 'task:*', 'audit:read', 'dashboard:read',
   'opportunity:*', 'ca:*', 'company:*', 'section:*', 'approval:*', 'delivery:*', 'decision:read',
-  'response:*', 'check:*', 'assembly:*'];
+  'response:*', 'check:*', 'assembly:*', 'harvest:*'];
 const DEFAULT_PERMISSIONS = Object.freeze({
   platform_admin: ['*'], // 平台管理员：用户/组织/字典/参数/日志，不默认拥有业务编辑权
   org_admin: ['user:*', 'project:read', 'audit:read', 'dashboard:read'], // 组织管理员
@@ -17,7 +17,7 @@ const DEFAULT_PERMISSIONS = Object.freeze({
   commercial_lead: ['project:read', 'file:read', 'file:upload', 'element:*', 'task:*', 'parse:read',
     'opportunity:*', 'ca:evaluate', 'ca:read', 'company:read', 'approval:quote', 'approval:read',
     'delivery:read', 'delivery:registration', 'delivery:opening', 'decision:read',
-    'response:read', 'check:read', 'assembly:read'], // 商务负责人
+    'response:read', 'check:read', 'assembly:read', 'harvest:read', 'harvest:evaluate', 'harvest:run'], // 商务负责人
   tech_lead: ['project:read', 'file:read', 'element:read', 'element:confirm', 'task:*', 'parse:read',
     'company:read', 'section:*', 'approval:final', 'approval:read', 'delivery:read', 'decision:read',
     'response:*', 'check:read', 'check:run', 'assembly:read', 'assembly:build'], // 技术负责人
@@ -29,16 +29,18 @@ const DEFAULT_PERMISSIONS = Object.freeze({
     'delivery:read', 'decision:read', 'response:read', 'response:confirm', 'check:*', 'assembly:read'], // 复核人员
   management: ['project:read', 'dashboard:read', 'audit:read', 'task:read',
     'opportunity:read', 'company:read', 'approval:read', 'approval:decision', 'approval:ca_submit', 'approval:init',
-    'delivery:read', 'delivery:ca_submit_confirm', 'decision:read', 'response:read', 'check:read', 'assembly:read'], // 管理层：投标决策与终审
+    'delivery:read', 'delivery:ca_submit_confirm', 'decision:read', 'response:read', 'check:read', 'assembly:read',
+    'harvest:read', 'harvest:confirm'], // 管理层：投标决策与终审
   external: ['project:read', 'task:read', 'file:read'], // 外部协作人员：禁止访问知识库全集
   // 兼容 Phase 1 骨架的简化角色别名
   admin: ['*'],
   bid_manager: BID_LEAD_PERMS,
   analyst: ['project:read', 'file:read', 'file:upload', 'parse:create', 'parse:read', 'parse:retry',
     'element:read', 'element:confirm', 'task:read', 'opportunity:read', 'company:read',
-    'response:read', 'response:write', 'check:read', 'assembly:read'],
+    'response:read', 'response:write', 'check:read', 'assembly:read', 'harvest:read', 'harvest:evaluate'],
   viewer: ['project:read', 'file:read', 'parse:read', 'element:read', 'opportunity:read', 'company:read',
-    'approval:read', 'delivery:read', 'decision:read', 'response:read', 'check:read', 'assembly:read'],
+    'approval:read', 'delivery:read', 'decision:read', 'response:read', 'check:read', 'assembly:read',
+    'harvest:read'],
 });
 
 class DomainService {
@@ -49,16 +51,35 @@ class DomainService {
 
   _bootstrap() {
     const s = this.store.state;
+    let changed = false;
     if (!s.orgs['org_demo']) {
       s.orgs['org_demo'] = {
         id: 'org_demo', name: '示例广告有限公司', status: 'active', version: 1,
         created_by: 'system', created_at: now(), updated_at: now(), deleted: false, deleted_at: null,
       };
-      for (const [role, perms] of Object.entries(DEFAULT_PERMISSIONS)) {
-        s.roles[role] = { id: role, org_id: 'org_demo', name: role, permissions: perms, status: 'active', version: 1, created_by: 'system', created_at: now(), updated_at: now(), deleted: false, deleted_at: null };
-      }
-      this.store.persist();
+      changed = true;
     }
+    // 权限矩阵演进：已有角色只补齐新增权限，不删除历史权限（保证旧数据平滑升级）
+    for (const [role, perms] of Object.entries(DEFAULT_PERMISSIONS)) {
+      const cur = s.roles[role];
+      if (!cur) {
+        s.roles[role] = { id: role, org_id: 'org_demo', name: role, permissions: perms, status: 'active', version: 1,
+          created_by: 'system', created_at: now(), updated_at: now(), deleted: false, deleted_at: null };
+        changed = true;
+        continue;
+      }
+      const missing = perms.filter((p) => !(cur.permissions || []).includes(p));
+      if (missing.length) {
+        cur.permissions = [...(cur.permissions || []), ...missing];
+        cur.updated_at = now();
+        changed = true;
+      }
+    }
+    // 集合演进：新增集合在旧 state.json 中按需补建
+    for (const c of ['crawl_rules', 'crawl_runs', 'daily_briefs', 'feasibility_checks']) {
+      if (!s[c]) { s[c] = {}; changed = true; }
+    }
+    if (changed) this.store.persist();
   }
 
   // ---------- 权限 ----------
@@ -436,6 +457,15 @@ class DomainService {
         .filter((e) => e.status === 'exported' || e.status === 'archived').length,
       overdue_tasks: this.store.list('tasks', orgId)
         .filter((t) => t.status !== 'completed' && t.due_at && new Date(t.due_at).getTime() < Date.now()).length,
+      // Phase 5：每日自动采集与参与可行性甄选
+      crawl_rules: this.store.list('crawl_rules', orgId).length,
+      crawl_runs: this.store.list('crawl_runs', orgId).length,
+      daily_briefs: this.store.list('daily_briefs', orgId).length,
+      today_new_opportunities: this.store.list('opportunities', orgId)
+        .filter((o) => o.crawl_date === new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)).length,
+      feasibility_pending: this.store.list('feasibility_checks', orgId).filter((f) => f.status === 'pending').length,
+      feasibility_recommended: this.store.list('feasibility_checks', orgId)
+        .filter((f) => f.verdict === 'recommended').length,
     };
   }
 
@@ -458,5 +488,7 @@ require('./response').attachResponse(DomainService);
 require('./check').attachCheck(DomainService);
 require('./assembly').attachAssembly(DomainService);
 require('./metrics').attachMetrics(DomainService);
+// Phase 5 领域能力挂载（每日自动采集、定时简报、参与可行性甄选）
+require('./harvest').attachHarvest(DomainService);
 
 module.exports = { DomainService, DEFAULT_PERMISSIONS };
