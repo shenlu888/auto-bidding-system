@@ -13,6 +13,7 @@ main{max-width:1180px;margin:0 auto;padding:20px}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
 .tabs button{border:none;background:none;padding:10px 16px;cursor:pointer;font-size:13px;font-weight:600;color:var(--sub);border-bottom:2px solid transparent;font-family:inherit}
 .tabs button.active{color:var(--brand);border-bottom-color:var(--brand)}
+.tabs button.new::after{content:"NEW";font-size:9px;vertical-align:super;margin-left:4px;color:var(--teal);font-weight:700}
 .panel{display:none}.panel.active{display:block}
 .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
 .bar input,.bar select{padding:7px 10px;border:1px solid var(--line);border-radius:6px;font-size:12.5px;font-family:inherit;background:#fff}

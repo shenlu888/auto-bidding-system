@@ -69,4 +69,21 @@ if (domain.listOpportunities(orgId, actor).length === 0) {
   console.log(`[seed] phase2 samples: ${opps.length} opportunities, ${records.length} company records, 2 sections, 1 approval`);
 }
 
+// Phase 3 演示样本（幂等：仅当 CA 台账为空时写入）
+if (domain.listCaLedger(orgId, actor).length === 0) {
+  domain.upsertCaLedger({ orgId, platform: '合肥优质采', region: '安徽合肥', cost: 0,
+    scope: '全平台', contact: 'CA 管理员', actor });
+  domain.upsertCaLedger({ orgId, platform: '安徽省公共资源交易中心', region: '安徽合肥', cost: 300,
+    lead_days: 7, valid_until: '2027-12-31', scope: '省平台', contact: 'CA 管理员', actor });
+  const demoProject = created[2];
+  domain.addRegistration({ orgId, projectId: demoProject, deposit_amount: 5000, actor });
+  domain.scheduleBidOpening({ orgId, projectId: demoProject,
+    openingAt: new Date(Date.now() + 3 * 86400000).toISOString(), remindDaysBefore: 1, actor });
+  domain.initApproval(orgId, demoProject, actor);
+  for (let i = 1; i <= 5; i++) domain.decideApproval(orgId, demoProject, { step: i, decision: 'approve' }, actor);
+  domain.confirmCaSubmission({ orgId, projectId: demoProject, confirmCode: 'CA-DEMO-001',
+    note: '演示授权递交二次确认', actor });
+  console.log('[seed] phase3 samples: 2 CA ledger, 1 registration, 1 bid opening, 1 CA submission');
+}
+
 console.log('[seed] dashboard:', JSON.stringify(domain.dashboard(orgId, actor)));

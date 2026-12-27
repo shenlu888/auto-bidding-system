@@ -80,6 +80,11 @@ function buildRoutes(domain) {
   reg('POST', `${P}/quotes/:id/freeze`, ({ orgId, actor, requestId, pathname }) =>
     domain.freezeQuote(orgId, pathname.split('/')[4], { ...actor, requestId }, requestId), true);
   reg('GET', `${P}/quotes`, ({ orgId, actor }) => domain.listQuotes(orgId, actor));
+  reg('GET', `${P}/quotes/config`, ({ actor }) => domain.pricingConfig(actor));
+  reg('POST', `${P}/quotes/estimate`, ({ orgId, body, actor, requestId }) =>
+    domain.estimateQuote({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
+  reg('POST', `${P}/quotes/:id/finalize`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.finalizeQuote(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
   reg('GET', `${P}/quotes/:id`, ({ orgId, actor, pathname }) =>
     domain.getQuote(orgId, pathname.split('/').pop(), actor));
 
@@ -131,6 +136,40 @@ function buildRoutes(domain) {
     domain.getApproval(orgId, pathname.split('/')[4], actor));
   reg('POST', `${P}/approvals/:projectId/decide`, ({ orgId, body, actor, requestId, pathname }) =>
     domain.decideApproval(orgId, pathname.split('/')[4], body, { ...actor, requestId }, requestId), true);
+
+  // ---------- Phase 2 补齐：决策依据卡片（6.2 节） ----------
+  reg('GET', `${P}/decision-card`, ({ orgId, actor, url }) =>
+    domain.getDecisionCard(orgId, {
+      projectId: url.searchParams.get('project_id') || undefined,
+      opportunityId: url.searchParams.get('opportunity_id') || undefined,
+    }, actor));
+
+  // ---------- Phase 3：CA 台账与逐项目授权递交二次确认 ----------
+  reg('GET', `${P}/ca-ledger`, ({ orgId, actor }) => domain.listCaLedger(orgId, actor));
+  reg('POST', `${P}/ca-ledger`, ({ orgId, body, actor, requestId }) =>
+    domain.upsertCaLedger({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
+  reg('POST', `${P}/ca-submissions/confirm`, ({ orgId, body, actor, requestId }) =>
+    domain.confirmCaSubmission({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
+  reg('GET', `${P}/ca-submissions`, ({ orgId, actor, url }) =>
+    domain.listCaSubmissions(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
+
+  // ---------- Phase 3：报名 / 保证金 / 回执台账 ----------
+  reg('POST', `${P}/registrations`, ({ orgId, body, actor, requestId }) =>
+    domain.addRegistration({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
+  reg('GET', `${P}/registrations`, ({ orgId, actor, url }) =>
+    domain.listRegistrations(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
+  reg('POST', `${P}/registrations/:id/transition`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.transitionRegistration(orgId, pathname.split('/')[4], body.status, body || {}, { ...actor, requestId }, requestId), true);
+
+  // ---------- Phase 3：开标提醒与唱标辅助对照 ----------
+  reg('GET', `${P}/bid-openings/reminders`, ({ orgId, actor, url }) =>
+    domain.getDueReminders(orgId, actor, { asOf: url.searchParams.get('as_of') || undefined }));
+  reg('POST', `${P}/bid-openings`, ({ orgId, body, actor, requestId }) =>
+    domain.scheduleBidOpening({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
+  reg('GET', `${P}/bid-openings`, ({ orgId, actor, url }) =>
+    domain.listBidOpenings(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
+  reg('POST', `${P}/bid-openings/:id/compare`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.recordBidComparison(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
 
   // 审计日志
   reg('GET', `${P}/audit-logs`, ({ orgId, actor, url }) =>

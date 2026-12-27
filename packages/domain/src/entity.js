@@ -102,6 +102,27 @@ const STATE_MACHINES = Object.freeze({
     approved: [],
     rejected: [],
   },
+  // Phase 3：报名 / 保证金 / 回执台账
+  registration: {
+    pending: ['registered', 'withdrawn'],
+    registered: ['deposit_paid', 'withdrawn'],
+    deposit_paid: ['deposit_returned', 'withdrawn'],
+    deposit_returned: [],
+    withdrawn: [],
+  },
+  // Phase 3：逐项目 CA 授权递交二次确认
+  ca_submission: {
+    pending: ['confirmed', 'cancelled'],
+    confirmed: [],
+    cancelled: [],
+  },
+  // Phase 3：开标提醒与唱标辅助对照
+  bid_opening: {
+    scheduled: ['reminded', 'completed', 'cancelled'],
+    reminded: ['completed', 'cancelled'],
+    completed: [],
+    cancelled: [],
+  },
 });
 
 function assertTransition(kind, from, to) {

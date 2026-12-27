@@ -52,6 +52,11 @@ class Store {
       templates: {},
       sections: {},
       approvals: {},
+      // Phase 3 递交与开标集合
+      ca_ledger: {},
+      ca_submissions: {},
+      registration_ledger: {},
+      bid_openings: {},
       audit_logs: [],
       idempotency: {},
     };

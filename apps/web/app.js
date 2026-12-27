@@ -164,12 +164,12 @@ async function loadAudit() {
 }
 
 async function refreshAll() {
-  try {
-    await loadDashboard(); await loadProjects(); await loadFiles();
-    await loadParse(); await loadElements(); await loadQuotes();
-    await loadKnowledge(); await loadOpportunities(); await loadCompany();
-    await loadSections(); await loadApprovals(); await loadAudit();
-  } catch (e) { toast(e.message, true); }
+  const tasks = [loadDashboard, loadProjects, loadFiles, loadParse, loadElements, loadQuotes,
+    loadEstimates, loadKnowledge, loadOpportunities, loadCompany, loadSections, loadApprovals,
+    loadDelivery, loadAudit];
+  for (const fn of tasks) {
+    try { await fn(); } catch (e) { toast(`${fn.name}: ${e.message}`, true); }
+  }
 }
 
 document.getElementById('actor').addEventListener('change', (e) => {
@@ -360,6 +360,184 @@ document.getElementById('approvalsList').addEventListener('click', async (e) => 
   try {
     await api('POST', `/approvals/${b.dataset.appr}/decide`, { step: Number(b.dataset.step), decision: b.dataset.decision });
     toast(b.dataset.decision === 'reject' ? '已驳回，审批流终止' : `第 ${b.dataset.step} 级审批通过`); await refreshAll();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- Phase 2 补齐：商务报价测算器（第 5 节） ----------
+async function loadEstimates() {
+  const rows = (await api('GET', '/quotes')).filter((q) => q.formula_version === 'pricing_v2');
+  document.getElementById('estimateList').innerHTML = rows.length ? rows.map((q) => {
+    const warnings = (q.warnings || []).map((w) =>
+      `<div class="note" style="color:${w.level === 'blocking' ? 'var(--red)' : 'var(--amber)'}">${w.level === 'blocking' ? '阻断' : '预警'} · ${esc(w.code)}：${esc(w.message)}</div>`).join('');
+    const lines = (q.lines || []).map((l) =>
+      `<div class="meta">${esc(l.item_name)} ${esc(l.spec_craft)} · 数量 ${l.qty}${esc(l.unit)} · 成本 ¥${l.unit_cost} · 建议单价 ¥${l.suggested_unit_price} · 区间 ¥${l.price_range.join('~')} · 下浮建议 ${(l.discount_suggestion * 100).toFixed(1)}% · 来源 ${l.basis_sources.length} 条</div>`).join('');
+    const canFinalize = q.status === 'calculating' && !(q.flags && q.flags.has_blocking);
+    return `<div class="row"><div class="main-info" style="flex:1;min-width:320px"><b>测算单 ${esc(q.id)}</b> ${badge(q.status)} <span class="badge">${esc(q.mode)}</span>
+      <div class="meta">不含税 ¥${q.subtotal} · 税额 ¥${q.tax} · 含税合计 ¥${q.total} · 公式 ${esc(q.formula_version)} · ${esc(q.formula_version === 'pricing_v2' ? '来源可追溯' : '')}</div>
+      ${lines}${(q.extra_fee_items || []).length ? `<div class="meta">附加费：${q.extra_fee_items.map((f) => esc(f.label) + ' ¥' + f.amount).join('、')}</div>` : ''}
+      ${warnings}</div>
+      <div class="act">${canFinalize ? `<button data-finalize="${q.id}">人工定稿</button>` : ''}</div></div>`;
+  }).join('') : '<div class="empty">暂无测算单，请在上方按成本/历史单价规则测算</div>';
+}
+
+document.getElementById('runEstimate').addEventListener('click', async () => {
+  const project_id = document.getElementById('fileProject').value;
+  const name = document.getElementById('estName').value.trim();
+  if (!project_id || !name) return toast('请选择项目并填写物料名称', true);
+  const num = (id) => { const v = document.getElementById(id).value; return v === '' ? undefined : Number(v); };
+  const mode = document.getElementById('estMode').value;
+  const items = [{
+    name, spec_craft: document.getElementById('estSpec').value.trim(),
+    qty: Number(document.getElementById('estQty').value) || 0,
+    unit: document.getElementById('estUnit').value.trim(),
+    unit_cost: Number(document.getElementById('estCost').value) || 0,
+  }];
+  const extra_fees = [];
+  if (num('estInstallRate') !== undefined) extra_fees.push({ type: 'installation', label: '安装费', rate: num('estInstallRate') });
+  if (num('estDeliveryRate') !== undefined) extra_fees.push({ type: 'delivery', label: '配送费', rate: num('estDeliveryRate') });
+  if (num('estSamplingFee') !== undefined) extra_fees.push({ type: 'sampling', label: '打样费', amount: num('estSamplingFee') });
+  const body = { project_id, mode, items, extra_fees, tax_rate: 0.13 };
+  if (num('estMargin') !== undefined) body.target_margin = num('estMargin');
+  if (num('estDiscount') !== undefined) body.framework_discount = num('estDiscount');
+  if (num('estUnitLimit') !== undefined) body.unit_limit = num('estUnitLimit');
+  if (num('estBudget') !== undefined) body.budget_limit = num('estBudget');
+  try {
+    const q = await api('POST', '/quotes/estimate', body);
+    document.getElementById('estName').value = '';
+    toast(q.flags.has_blocking ? `测算完成，存在 ${q.warnings.filter((w) => w.level === 'blocking').length} 项阻断校验，请修正后定稿` : `测算完成：建议单价 ¥${q.lines[0].suggested_unit_price}，含税 ¥${q.total}`, q.flags.has_blocking);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('estimateList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-finalize]');
+  if (!b) return;
+  const price = prompt('请输入授权人最终定稿的报价单价（留空则采用建议单价）：');
+  if (price === null) return;
+  try {
+    const body = {};
+    if (price.trim() !== '') body.lines = [{ quoted_unit_price: Number(price) }];
+    await api('POST', `/quotes/${b.dataset.finalize}/finalize`, body);
+    toast('报价已人工定稿并提交审批流第 2 步'); await refreshAll();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- Phase 2 补齐：决策依据卡片（6.2 节） ----------
+async function loadDecisionCard() {
+  const pid = document.getElementById('fileProject').value;
+  if (!pid) { document.getElementById('decisionCard').innerHTML = '<div class="empty">暂无项目</div>'; return; }
+  const c = await api('GET', '/decision-card?project_id=' + encodeURIComponent(pid));
+  const hd = c.human_decision;
+  document.getElementById('decisionCard').innerHTML = `
+    <div class="row"><div class="main-info" style="flex:1;min-width:320px">
+      <b>决策依据卡片 · ${esc(c.title || pid)}</b> <span class="grade ${c.priority_grade}">${c.priority_grade}</span> <span class="badge">${c.priority_score} 分</span>
+      <div class="meta">采购方式 ${esc(c.procurement_method || '—')} · 评标办法 ${esc(c.eval_method || '—')} · 预算 ¥${c.budget_and_margin.budget} · 匹配业绩 ${c.matched_performance_count} 项 · 中标概率预估 ${c.win_probability_estimate === null ? '—' : (c.win_probability_estimate * 100).toFixed(0) + '%'}</div>
+      <div class="meta">毛利预估：${c.budget_and_margin.estimated_gross_profit === null ? '待报价测算' : '毛利 ¥' + c.budget_and_margin.estimated_gross_profit + ' / 毛利率 ' + (c.budget_and_margin.estimated_gross_margin * 100).toFixed(1) + '%'} · CA 准入：${esc(c.ca_status)}</div>
+      <div class="meta">系统建议：<b>${esc(c.system_recommendation)}</b>（${esc(c.recommendation_note)}）</div>
+      ${c.risk_warnings.length ? '<div class="note" style="color:var(--red)">风险提示：' + esc(c.risk_warnings.join('；')) + '</div>' : ''}
+      ${hd ? `<div class="note">人工决议（第 3 级）：${esc(hd.status)}${hd.reason ? ' · ' + esc(hd.reason) : ''} · 决策人 ${esc(hd.decided_by || '—')}</div>` : '<div class="note">尚未进行人工决策</div>'}
+    </div></div>`;
+}
+document.getElementById('loadDecision').addEventListener('click', async () => {
+  try { await loadDecisionCard(); } catch (e) { toast(e.message, true); }
+});
+
+// ---------- Phase 3：CA 台账 / 二次确认 / 报名保证金回执 / 开标与唱标 ----------
+async function loadDelivery() {
+  const [ledger, subs, regs, openings, reminders] = await Promise.all([
+    api('GET', '/ca-ledger'), api('GET', '/ca-submissions'),
+    api('GET', '/registrations'), api('GET', '/bid-openings'), api('GET', '/bid-openings/reminders'),
+  ]);
+  const dueIds = new Set(reminders.map((r) => r.id));
+  document.getElementById('caLedgerList').innerHTML = ledger.length ? ledger.map((c) => `
+    <div class="row"><div class="main-info"><b>${esc(c.platform)}</b> <span class="badge">${esc(c.region || '不限区域')}</span> ${badge(c.status)}
+      <div class="meta">费用 ¥${c.cost} · 办理周期 ${c.lead_days ?? '—'} 天 · 有效期 ${esc(c.valid_until || '长期')} · 适用范围 ${esc(c.scope || '—')} · 联系人 ${esc(c.contact || '—')} · v${c.version}</div></div></div>`).join('') : '<div class="empty">暂无 CA 台账</div>';
+  document.getElementById('caSubmissionsList').innerHTML = subs.length ? subs.map((s) => `
+    <div class="row"><div class="main-info"><b>CA 授权递交确认 · ${esc(s.project_name || s.project_id)}</b> ${badge(s.status)}
+      <div class="meta">确认凭据 ${esc(s.confirm_code)} · 确认人 ${esc(s.confirmed_by)} · ${esc(s.confirmed_at)} · 关联审批第 ${s.approval_step} 级</div>
+      <div class="note">${esc(s.compliance_note)}</div></div></div>`).join('') : '<div class="empty">暂无逐项目递交确认（须先通过 5 级审批）</div>';
+  const regActions = { pending: [['registered', '登记报名']], registered: [['deposit_paid', '保证金已缴']], deposit_paid: [['deposit_returned', '保证金已退']] };
+  document.getElementById('registrationsList').innerHTML = regs.length ? regs.map((r) => `
+    <div class="row"><div class="main-info"><b>报名台账 ${esc(r.project_id)}</b> ${badge(r.status)}
+      <div class="meta">保证金 ¥${r.deposit_amount}（${esc(r.deposit_status)} / 退还 ${esc(r.deposit_return_status)}）· 回执 ${esc(r.receipt_no || '—')} · 经办 ${esc(r.handler)}</div></div>
+      <div class="act">${(regActions[r.status] || []).map(([st, label]) => `<button data-reg="${r.id}" data-status="${st}">${label}</button>`).join('')}</div></div>`).join('') : '<div class="empty">暂无报名/保证金/回执台账</div>';
+  document.getElementById('bidOpeningsList').innerHTML = openings.length ? openings.map((o) => {
+    const cmpHtml = o.comparison ? `<div class="meta">我方报价 ¥${o.comparison.our_price} · 价格排序第 ${o.comparison.price_rank} · 最低价 ¥${o.comparison.lowest_price} · 唱标对手 ${o.comparison.competitors.length} 家</div><div class="note">${esc(o.comparison.system_note)}</div>` : '';
+    return `<div class="row"><div class="main-info" style="flex:1;min-width:320px"><b>开标 ${esc(o.project_id)}</b> ${badge(o.status)} ${dueIds.has(o.id) ? '<span class="badge warn">提醒到期</span>' : ''}
+      <div class="meta">开标时间 ${esc(o.opening_at)} · 提前 ${o.remind_days_before} 天提醒（${esc(o.remind_at)}）</div>${cmpHtml}</div>
+      <div class="act">${o.status !== 'completed' && o.status !== 'cancelled' ? `<button data-compare="${o.id}">录入唱标对照</button>` : ''}</div></div>`;
+  }).join('') : '<div class="empty">暂无开标提醒</div>';
+}
+
+document.getElementById('saveCaLedger').addEventListener('click', async () => {
+  const platform = document.getElementById('caPlatform').value.trim();
+  if (!platform) return toast('请填写平台名称', true);
+  try {
+    await api('POST', '/ca-ledger', {
+      platform, region: document.getElementById('caRegion').value.trim(),
+      cost: Number(document.getElementById('caCost').value) || 0,
+      valid_until: document.getElementById('caValid').value || null,
+      scope: document.getElementById('caScope').value.trim(),
+      contact: document.getElementById('caContact').value.trim(),
+    });
+    toast('CA 台账已保存'); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('confirmCaSubmit').addEventListener('click', async () => {
+  const code = document.getElementById('caConfirmCode').value.trim();
+  if (!code) return toast('请填写二次确认凭据', true);
+  try {
+    await api('POST', '/ca-submissions/confirm', { project_id: document.getElementById('fileProject').value, confirm_code: code });
+    document.getElementById('caConfirmCode').value = '';
+    toast('CA 授权递交二次确认已留痕'); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('addReg').addEventListener('click', async () => {
+  try {
+    await api('POST', '/registrations', {
+      project_id: document.getElementById('fileProject').value,
+      deposit_amount: Number(document.getElementById('regDeposit').value) || 0,
+      receipt_no: document.getElementById('regReceipt').value.trim(),
+    });
+    document.getElementById('regDeposit').value = ''; document.getElementById('regReceipt').value = '';
+    toast('报名台账已创建'); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('registrationsList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-reg]');
+  if (!b) return;
+  try { await api('POST', `/registrations/${b.dataset.reg}/transition`, { status: b.dataset.status }); toast('台账状态已流转并留痕'); await refreshAll(); }
+  catch (err) { toast(err.message, true); }
+});
+
+document.getElementById('scheduleOpening').addEventListener('click', async () => {
+  const val = document.getElementById('openAt').value;
+  if (!val) return toast('请选择开标时间', true);
+  try {
+    await api('POST', '/bid-openings', {
+      project_id: document.getElementById('fileProject').value,
+      opening_at: new Date(val).toISOString(),
+      remind_days_before: Number(document.getElementById('remindDays').value) || 1,
+    });
+    toast('开标提醒已排期'); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('bidOpeningsList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-compare]');
+  if (!b) return;
+  const raw = prompt('录入唱标对手报价，格式：公司A:200, 公司B:600（对照基于已冻结的我方报价单）');
+  if (raw === null) return;
+  const competitors = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean).map((s) => {
+    const [bidder, price] = s.split(/[:：]/).map((x) => x.trim());
+    return { bidder, price: Number(price) || 0 };
+  }).filter((c) => c.bidder);
+  try {
+    const r = await api('POST', `/bid-openings/${b.dataset.compare}/compare`, { competitors });
+    toast(`唱标辅助对照完成：我方价格排序第 ${r.comparison.price_rank}`); await refreshAll();
   } catch (err) { toast(err.message, true); }
 });
 
