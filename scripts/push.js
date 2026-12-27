@@ -151,12 +151,17 @@ async function main() {
     return;
   }
 
-  // 核心推送命令：OpenSSL 后端 + PortableGit 凭据管理器 + HTTP/1.1 兜底
+  // 核心推送命令：OpenSSL 后端 + PortableGit 凭据管理器，网络抖动自动重试（HTTP/1.1 兜底）
   const pushBase = ['-c', 'credential.helper=' + GCM.replace(/\\/g, '/'), '-c', 'http.sslBackend=openssl'];
-  let r = git(pushBase.concat(['push', 'origin', BRANCH]));
-  if (r.status !== 0 && /HTTP\/2|closed abruptly|502/i.test(r.stderr || '')) {
-    console.log('[push] 首次推送遇 TLS/代理抖动，以 HTTP/1.1 重试…');
-    r = git(pushBase.concat(['-c', 'http.version=HTTP/1.1', 'push', 'origin', BRANCH]));
+  let r = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const extra = attempt === 0 ? [] : ['-c', 'http.version=HTTP/1.1'];
+    r = git(pushBase.concat(extra, ['push', 'origin', BRANCH]));
+    if (r.status === 0) break;
+    if (attempt < 2) {
+      console.log('[push] 第 ' + (attempt + 1) + ' 次推送遇网络/TLS 抖动，稍后重试…');
+      await sleep(1500);
+    }
   }
   if (r.status !== 0) {
     console.error(r.stderr || r.stdout);
