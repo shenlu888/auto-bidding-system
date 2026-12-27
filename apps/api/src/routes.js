@@ -219,6 +219,24 @@ function buildRoutes(domain) {
   reg('GET', `${P}/export-gate`, ({ orgId, actor, url }) =>
     domain.getExportGate(orgId, { projectId: url.searchParams.get('project_id') || undefined }, actor));
 
+  // Phase 4 · 6.11 文件组装与导出（预览须先于 :id 匹配）
+  reg('GET', `${P}/export-packages/preview`, ({ orgId, actor, url }) =>
+    domain.getAssemblyPreview(orgId, { projectId: url.searchParams.get('project_id') || undefined }, actor));
+  reg('POST', `${P}/export-packages`, ({ orgId, body, actor, requestId }) =>
+    domain.buildExportPackage(orgId, body || {}, { ...actor, requestId }, requestId), true);
+  reg('GET', `${P}/export-packages`, ({ orgId, actor, url }) =>
+    domain.listExportPackages(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
+  reg('GET', `${P}/export-packages/:id`, ({ orgId, actor, pathname }) =>
+    domain.getExportPackage(orgId, pathname.split('/')[4], actor));
+  reg('POST', `${P}/export-packages/:id/export`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.exportExportPackage(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/export-packages/:id/archive`, ({ orgId, actor, requestId, pathname }) =>
+    domain.archiveExportPackage(orgId, pathname.split('/')[4], { ...actor, requestId }, requestId), true);
+
+  // Phase 4 · 6.13 统计与管理驾驶舱（只读）
+  reg('GET', `${P}/management-dashboard`, ({ orgId, actor, url }) =>
+    domain.getManagementDashboard(orgId, actor, { asOf: url.searchParams.get('as_of') || undefined }));
+
   // 审计日志
   reg('GET', `${P}/audit-logs`, ({ orgId, actor, url }) =>
     domain.listAudit(orgId, actor, {

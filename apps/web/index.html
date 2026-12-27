@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="tech">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>自动投标系统 · 智能投标工作台</title>
+<title>自动投标系统 · 智能投标作业指挥台</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -12,11 +12,11 @@
   <aside class="sidebar" id="sidebar">
     <div class="side-brand">
       <div class="logo">标</div>
-      <div class="side-title"><b>自动投标系统</b><small>智能投标工作台 · Phase 4</small></div>
+      <div class="side-title"><b>自动投标系统</b><small>智能投标作业指挥台 · Phase 4</small></div>
     </div>
 
     <div class="side-project">
-      <div class="side-project-hd"><span>当前项目</span><span class="proj-tip">全局生效</span></div>
+      <div class="side-project-hd"><span>当前项目</span><span class="proj-tip">全局联动</span></div>
       <select id="globalProject" title="全局项目选择，切换后所有模块同步联动"></select>
     </div>
 
@@ -24,6 +24,7 @@
       <div class="nav-group">
         <div class="nav-group-title">工作台</div>
         <button data-nav="home" class="active"><span class="ni">◈</span>总览与待办</button>
+        <button data-nav="metrics" class="new"><span class="ni">▥</span>管理驾驶舱</button>
       </div>
 
       <div class="nav-group">
@@ -58,6 +59,7 @@
         <button data-nav="approval"><span class="ni">✓</span>人工审批</button>
         <button data-nav="response" class="new"><span class="ni">▤</span>参数响应与偏离</button>
         <button data-nav="check" class="new"><span class="ni">⛨</span>导出前检查</button>
+        <button data-nav="assembly" class="new"><span class="ni">⬡</span>组装与导出</button>
         <button data-nav="delivery" class="new"><span class="ni">➤</span>CA 递交与开标</button>
       </div>
 
@@ -67,7 +69,7 @@
       </div>
     </nav>
 
-    <div class="side-foot">合规红线 · CA 介质不云端托管</div>
+    <div class="side-foot"><span class="pulse-dot"></span>合规红线 · CA 介质不云端托管</div>
   </aside>
 
   <!-- ========== 右侧主区 ========== -->
@@ -76,6 +78,8 @@
       <button class="icon-btn" id="toggleSide" title="收起/展开侧栏">☰</button>
       <div class="crumb" id="crumb">总览与待办</div>
       <div class="who">
+        <button id="cmdBtn" class="cmd-trigger" title="打开快捷命令面板 (Ctrl+K)"><span class="kbd">Ctrl</span>+<span class="kbd">K</span> 直达</button>
+        <button id="themeBtn" class="ghost" title="切换科技深色 / 明亮模式">◐ 明亮</button>
         <button id="quickRefresh" class="ghost" title="刷新全部数据">↻ 刷新</button>
         <label>身份
           <select id="actor">
@@ -90,29 +94,36 @@
             <option value="usr_viewer|viewer">只读 (viewer)</option>
           </select>
         </label>
-        <span class="org">org_demo</span>
+        <span class="org"><span class="pulse-dot"></span>org_demo</span>
       </div>
     </header>
 
     <main>
-      <!-- ===== 工作台总览 ===== -->
+      <!-- ===== 工作台总览（常用待办首屏默认展开） ===== -->
       <section id="panel-home" class="panel active">
+        <div class="hero-strip">
+          <div class="hero-txt"><span class="hero-tag">BID COMMAND CENTER</span><b>常用待办 · 一键直达</b><small>按风险优先级排序，点击即进入处理</small></div>
+          <div class="hero-actions">
+            <button class="ghost" id="todoToggle" title="折叠或展开常用待办">▾ 收起待办</button>
+            <button class="ghost" id="homeRefresh" title="刷新待办与指标">↻ 刷新</button>
+          </div>
+        </div>
+
+        <div id="todoWrap" class="todo-wrap expanded">
+          <div class="todo-grid" id="todoBox"></div>
+        </div>
+
         <div class="kpis" id="kpis">加载中…</div>
 
         <div class="home-grid">
           <div class="home-card">
-            <div class="home-card-hd"><b>待办直达</b><span class="hd-sub">点击直达处理</span></div>
-            <div id="todoBox" class="todo-list"></div>
-          </div>
-          <div class="home-card">
             <div class="home-card-hd"><b>常用快捷操作</b><span class="hd-sub">一步到位</span></div>
             <div id="quickBox" class="quick-grid"></div>
           </div>
-        </div>
-
-        <div class="pipeline-wrap">
-          <div class="home-card-hd"><b>投标全流程 · 阶段直达</b><span class="hd-sub">按业务链路一键进入</span></div>
-          <div id="pipelineBox" class="pipeline"></div>
+          <div class="home-card">
+            <div class="home-card-hd"><b>投标全流程 · 阶段直达</b><span class="hd-sub">按业务链路一键进入</span></div>
+            <div id="pipelineBox" class="pipeline"></div>
+          </div>
         </div>
       </section>
 
@@ -226,9 +237,7 @@
       </section>
 
       <section id="panel-company" class="panel">
-        <div class="bar">
-          <span id="companyOverview" class="note">加载中…</span>
-        </div>
+        <div class="bar"><span id="companyOverview" class="note">加载中…</span></div>
         <div class="bar">
           <select id="cmpTable"></select>
           <input id="cmpName" placeholder="资料名称（如 营业执照 / 某项目业绩）">
@@ -258,9 +267,7 @@
       </section>
 
       <section id="panel-delivery" class="panel">
-        <div class="bar">
-          <span class="note">P2 · 合肥优质采 CA 授权递交对接（系统编排 + 授权人本地插 KEY 递交，CA 不云端托管）</span>
-        </div>
+        <div class="bar"><span class="note">P2 · 合肥优质采 CA 授权递交对接（系统编排 + 授权人本地插 KEY 递交，CA 不云端托管）</span></div>
         <div class="bar">
           <button id="checkReadiness">① 检查当前项目递交门禁（7 项）</button>
           <button id="createPacket">② 生成递交包</button>
@@ -336,11 +343,42 @@
         <div id="checkReportsList" class="list"></div>
       </section>
 
+      <!-- ===== 6.11 文件组装与导出 ===== -->
+      <section id="panel-assembly" class="panel">
+        <div class="bar">
+          <select id="asmProject"></select>
+          <button id="previewAssembly">① 实时组装预览与差异报告</button>
+          <button id="buildAssembly">② 生成组装包快照</button>
+          <span class="note">目录树 / 目录·附件·证据索引 / 参数响应清单 / 指纹；正式导出须通过 6.12 门禁并人工二次确认</span>
+        </div>
+        <div id="assemblyPreviewBox" class="list"></div>
+        <div id="exportPackagesList" class="list"></div>
+      </section>
+
+      <!-- ===== 6.13 统计与管理驾驶舱 ===== -->
+      <section id="panel-metrics" class="panel">
+        <div class="bar">
+          <button id="refreshMetrics">刷新管理驾驶舱</button>
+          <span class="note">只读汇总：项目阶段分布、逾期任务、风险、解析成功率、确认率、知识引用率、报价版本数、导出成功率、复盘问题数</span>
+        </div>
+        <div id="metricsKpis" class="metrics-kpis"></div>
+        <div id="metricsReports" class="list"></div>
+      </section>
+
       <section id="panel-audit" class="panel">
         <div class="bar"><button id="refreshAudit">刷新审计日志</button></div>
         <div id="auditList" class="list"></div>
       </section>
     </main>
+  </div>
+</div>
+
+<!-- 全局快捷命令面板 -->
+<div id="cmdOverlay" class="cmd-overlay" hidden>
+  <div class="cmd-modal">
+    <div class="cmd-input-wrap"><span>⌕</span><input id="cmdInput" placeholder="输入功能名称快速直达，如 报价、组装、驾驶舱…" autocomplete="off"></div>
+    <div id="cmdList" class="cmd-list"></div>
+    <div class="cmd-foot"><span>↑↓ 选择</span><span>Enter 打开</span><span>Esc 关闭</span></div>
   </div>
 </div>
 <div id="toast" class="toast"></div>

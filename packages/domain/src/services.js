@@ -9,7 +9,7 @@ const {
 /** 角色权限矩阵：对齐《开发前准备总文件 V2.0》第 4 章 9 类角色 */
 const BID_LEAD_PERMS = ['project:*', 'file:*', 'parse:*', 'element:*', 'task:*', 'audit:read', 'dashboard:read',
   'opportunity:*', 'ca:*', 'company:*', 'section:*', 'approval:*', 'delivery:*', 'decision:read',
-  'response:*', 'check:*'];
+  'response:*', 'check:*', 'assembly:*'];
 const DEFAULT_PERMISSIONS = Object.freeze({
   platform_admin: ['*'], // 平台管理员：用户/组织/字典/参数/日志，不默认拥有业务编辑权
   org_admin: ['user:*', 'project:read', 'audit:read', 'dashboard:read'], // 组织管理员
@@ -17,28 +17,28 @@ const DEFAULT_PERMISSIONS = Object.freeze({
   commercial_lead: ['project:read', 'file:read', 'file:upload', 'element:*', 'task:*', 'parse:read',
     'opportunity:*', 'ca:evaluate', 'ca:read', 'company:read', 'approval:quote', 'approval:read',
     'delivery:read', 'delivery:registration', 'delivery:opening', 'decision:read',
-    'response:read', 'check:read'], // 商务负责人
+    'response:read', 'check:read', 'assembly:read'], // 商务负责人
   tech_lead: ['project:read', 'file:read', 'element:read', 'element:confirm', 'task:*', 'parse:read',
     'company:read', 'section:*', 'approval:final', 'approval:read', 'delivery:read', 'decision:read',
-    'response:*', 'check:read', 'check:run'], // 技术负责人
+    'response:*', 'check:read', 'check:run', 'assembly:read', 'assembly:build'], // 技术负责人
   quote_lead: ['project:read', 'file:read', 'quote:*', 'element:read', 'dashboard:read',
     'company:read', 'approval:quote', 'approval:read', 'delivery:read', 'decision:read',
-    'response:read', 'check:read'], // 报价负责人
+    'response:read', 'check:read', 'assembly:read'], // 报价负责人
   reviewer: ['project:read', 'file:read', 'element:read', 'element:confirm', 'audit:read', 'task:read',
     'company:read', 'section:read', 'section:review', 'approval:read', 'approval:qualification', 'approval:final',
-    'delivery:read', 'decision:read', 'response:read', 'response:confirm', 'check:*'], // 复核人员
+    'delivery:read', 'decision:read', 'response:read', 'response:confirm', 'check:*', 'assembly:read'], // 复核人员
   management: ['project:read', 'dashboard:read', 'audit:read', 'task:read',
     'opportunity:read', 'company:read', 'approval:read', 'approval:decision', 'approval:ca_submit', 'approval:init',
-    'delivery:read', 'delivery:ca_submit_confirm', 'decision:read', 'response:read', 'check:read'], // 管理层：投标决策与终审
+    'delivery:read', 'delivery:ca_submit_confirm', 'decision:read', 'response:read', 'check:read', 'assembly:read'], // 管理层：投标决策与终审
   external: ['project:read', 'task:read', 'file:read'], // 外部协作人员：禁止访问知识库全集
   // 兼容 Phase 1 骨架的简化角色别名
   admin: ['*'],
   bid_manager: BID_LEAD_PERMS,
   analyst: ['project:read', 'file:read', 'file:upload', 'parse:create', 'parse:read', 'parse:retry',
     'element:read', 'element:confirm', 'task:read', 'opportunity:read', 'company:read',
-    'response:read', 'response:write', 'check:read'],
+    'response:read', 'response:write', 'check:read', 'assembly:read'],
   viewer: ['project:read', 'file:read', 'parse:read', 'element:read', 'opportunity:read', 'company:read',
-    'approval:read', 'delivery:read', 'decision:read', 'response:read', 'check:read'],
+    'approval:read', 'delivery:read', 'decision:read', 'response:read', 'check:read', 'assembly:read'],
 });
 
 class DomainService {
@@ -430,6 +430,12 @@ class DomainService {
       param_blocking: this.store.list('param_responses', orgId).filter((r) => r.has_blocking).length,
       check_reports: this.store.list('check_reports', orgId).length,
       check_blocked: this.store.list('check_reports', orgId).filter((r) => r.status === 'blocked').length,
+      // Phase 4：6.11 文件组装与导出包
+      export_packages: this.store.list('export_packages', orgId).length,
+      export_done: this.store.list('export_packages', orgId)
+        .filter((e) => e.status === 'exported' || e.status === 'archived').length,
+      overdue_tasks: this.store.list('tasks', orgId)
+        .filter((t) => t.status !== 'completed' && t.due_at && new Date(t.due_at).getTime() < Date.now()).length,
     };
   }
 
@@ -447,8 +453,10 @@ require('./pricing').attachPricing(DomainService);
 require('./decision').attachDecision(DomainService);
 // Phase 3 领域能力挂载（CA 递交二次确认 / 报名保证金回执 / 开标提醒与唱标对照）
 require('./delivery').attachDelivery(DomainService);
-// Phase 4 领域能力挂载（参数响应与偏离表 / 导出前检查门禁与复核）
+// Phase 4 领域能力挂载（参数响应与偏离表 / 导出前检查门禁与复核 / 文件组装与导出 / 统计与管理驾驶舱）
 require('./response').attachResponse(DomainService);
 require('./check').attachCheck(DomainService);
+require('./assembly').attachAssembly(DomainService);
+require('./metrics').attachMetrics(DomainService);
 
 module.exports = { DomainService, DEFAULT_PERMISSIONS };

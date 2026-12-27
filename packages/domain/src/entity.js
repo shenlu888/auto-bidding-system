@@ -153,6 +153,13 @@ const STATE_MACHINES = Object.freeze({
     rectifying: ['passed'],
     reviewed: [],
   },
+  // Phase 4 · 6.11：文件组装与导出包
+  export_package: {
+    previewed: ['exported', 'cancelled'],
+    exported: ['archived'],
+    archived: [],
+    cancelled: [],
+  },
 });
 
 function assertTransition(kind, from, to) {

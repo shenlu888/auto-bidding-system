@@ -38,10 +38,10 @@ function badge(status) {
 
 // ---------- 侧栏导航与直达交互 ----------
 const NAV_LABELS = {
-  home: '总览与待办', radar: '商机雷达', decision: '决策依据', projects: '项目管理',
+  home: '总览与待办', metrics: '管理驾驶舱', radar: '商机雷达', decision: '决策依据', projects: '项目管理',
   files: '文件中心', parse: '解析任务', elements: '招标要素', company: '公司资料库',
   knowledge: '企业知识库', estimate: '报价测算器', quotes: '报价中心', compile: '智能编制',
-  approval: '人工审批', response: '参数响应与偏离', check: '导出前检查',
+  approval: '人工审批', response: '参数响应与偏离', check: '导出前检查', assembly: '组装与导出',
   delivery: 'CA 递交与开标', audit: '审计日志',
 };
 
@@ -60,7 +60,7 @@ function goTab(tab, focusId) {
 
 function syncProjectSelects(pid) {
   if (!pid) return;
-  ['globalProject', 'fileProject', 'respProject', 'checkProject'].forEach((id) => {
+  ['globalProject', 'fileProject', 'respProject', 'checkProject', 'asmProject'].forEach((id) => {
     const el = document.getElementById(id);
     if (el && Array.from(el.options).some((o) => o.value === pid)) el.value = pid;
   });
@@ -77,25 +77,32 @@ function renderHome(d) {
     ['项目', d.projects, 'projects'], ['文件', d.files, 'files'],
     ['待确认要素', d.elements_pending, 'elements', d.elements_pending ? 'warn' : ''],
     ['报价单', d.quotes, 'quotes'], ['商机', d.opportunities, 'radar'],
-    ['递交包', d.submission_packets, 'delivery'],
     ['参数阻断', d.param_blocking, 'response', d.param_blocking ? 'alert' : ''],
-    ['检查报告', d.check_reports, 'check'],
+    ['检查阻断', d.check_blocked, 'check', d.check_blocked ? 'alert' : ''],
+    ['组装导出', d.export_packages, 'assembly', d.export_done ? 'teal' : ''],
+    ['递交包', d.submission_packets, 'delivery'],
+    ['到期提醒', d.due_reminders, 'delivery', d.due_reminders ? 'warn' : ''],
+    ['管理驾驶舱', d.overdue_tasks, 'metrics', d.overdue_tasks ? 'warn' : ''],
   ];
   document.getElementById('kpis').innerHTML = kpis.map(([l, n, go, cls]) =>
     `<div class="kpi ${cls || ''}" data-go="${go}" title="点击进入${NAV_LABELS[go] || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
 
+  // 常用待办：按风险优先级排序，首屏默认展开，点击直达处理
   const todos = [
-    ['待确认招标要素', d.elements_pending, 'elements', 'amber', '人工确认'],
-    ['解析失败任务', d.parse_tasks.failed, 'parse', 'red', '重试解析'],
-    ['解析待办任务', d.parse_tasks.pending, 'parse', 'teal', '查看进度'],
     ['参数阻断级告警', d.param_blocking, 'response', 'red', '整改确认'],
+    ['导出检查阻断', d.check_blocked, 'check', 'red', '关闭阻断'],
+    ['解析失败任务', d.parse_tasks.failed, 'parse', 'red', '重试解析'],
+    ['待确认招标要素', d.elements_pending, 'elements', 'amber', '人工确认'],
     ['导出前检查报告', d.check_reports, 'check', 'amber', '复核处理'],
+    ['到期开标提醒', d.due_reminders, 'delivery', 'amber', '立即处理'],
+    ['解析待办任务', d.parse_tasks.pending, 'parse', 'teal', '查看进度'],
     ['CA 递交包', d.submission_packets, 'delivery', 'teal', '递交归档'],
+    ['待导出组装包', d.export_packages - d.export_done, 'assembly', 'violet', '门禁导出'],
     ['S 级商机', d.opportunities_s, 'radar', '', '评估跟进'],
   ];
   document.getElementById('todoBox').innerHTML = todos.map(([t, n, go, dot, act]) =>
     `<div class="todo-item ${n ? '' : 'zero'}" data-go="${go}"><span class="dot ${dot}"></span>` +
-    `<span class="t">${t}</span><span class="num">${n} 项</span><span class="note">${act}</span><span class="arrow">›</span></div>`).join('');
+    `<span class="t">${t}</span><span class="num">${n}</span><span class="note">${act}</span><span class="arrow">›</span></div>`).join('');
 
   const quicks = [
     ['＋', '新建项目', 'projects', 'newProjectName'],
@@ -103,9 +110,11 @@ function renderHome(d) {
     ['∑', '商务报价测算', 'estimate', 'estName'],
     ['✎', '生成章节草稿', 'compile', 'chapterTitle'],
     ['⛨', '执行导出前检查', 'check'],
+    ['⬡', '组装预览与导出', 'assembly'],
     ['➤', '检查递交门禁', 'delivery', null, 'checkReadiness'],
     ['✓', '人工审批流', 'approval'],
     ['▤', '参数响应录入', 'response', 'respName'],
+    ['▥', '管理驾驶舱', 'metrics'],
   ];
   document.getElementById('quickBox').innerHTML = quicks.map(([qi, label, go, focus, act]) =>
     `<button class="quick-btn" data-go="${go}" ${focus ? `data-focus="${focus}"` : ''} ${act ? `data-act="${act}"` : ''}><span class="qi">${qi}</span>${label}</button>`).join('');
@@ -116,7 +125,7 @@ function renderHome(d) {
     ['03', '报价决策', '测算 · 决策依据卡片', 'estimate'],
     ['04', '编制审批', '章节编制 · 5 级审批', 'compile'],
     ['05', '参数门禁', '偏离表 · 导出前检查', 'response'],
-    ['06', '递交开标', 'CA 递交 · 唱标对照', 'delivery'],
+    ['06', '组装递交', '文件组装 · CA 递交', 'assembly'],
   ];
   document.getElementById('pipelineBox').innerHTML = pipe.map(([idx, nm, ds, go]) =>
     `<div class="pipe-step" data-go="${go}"><div class="idx">STAGE ${idx}</div><div class="nm">${nm}</div><div class="ds">${ds}</div></div>`).join('');
@@ -252,7 +261,8 @@ async function loadAudit() {
 async function refreshAll() {
   const tasks = [loadDashboard, loadProjects, loadFiles, loadParse, loadElements, loadQuotes,
     loadEstimates, loadKnowledge, loadOpportunities, loadCompany, loadSections, loadApprovals,
-    loadDelivery, loadSubmissionPackets, loadParamResponses, loadCheckReports, loadAudit];
+    loadDelivery, loadSubmissionPackets, loadParamResponses, loadCheckReports, loadAssembly,
+    loadMetrics, loadAudit];
   for (const fn of tasks) {
     try { await fn(); } catch (e) { toast(`${fn.name}: ${e.message}`, true); }
   }
@@ -264,6 +274,8 @@ document.getElementById('actor').addEventListener('change', (e) => {
 });
 
 document.getElementById('sideNav').addEventListener('click', (e) => {
+  const grp = e.target.closest('.nav-group-title');
+  if (grp) { grp.parentElement.classList.toggle('collapsed'); return; }
   const b = e.target.closest('button[data-nav]');
   if (b) goTab(b.dataset.nav);
 });
@@ -846,6 +858,228 @@ document.getElementById('checkReportsList').addEventListener('click', async (e) 
     toast('复核结论已留痕'); await refreshAll();
   } catch (err) { toast(err.message, true); }
 });
+
+// ---------- Phase 4 · 6.11 文件组装与导出 ----------
+async function loadAssembly() {
+  fillProjectSelect('asmProject');
+  const rows = await api('GET', '/export-packages');
+  document.getElementById('exportPackagesList').innerHTML = rows.length ? rows.map((p) => {
+    const gate = p.gate || {};
+    const diff = p.diff_report || {};
+    const st = p.stats || {};
+    const ix = p.indexes || {};
+    const actions = [];
+    if (p.status === 'previewed') actions.push(`<button data-exp-export="${p.id}" data-can="${gate.can_export ? 1 : 0}">正式导出</button>`);
+    if (p.status === 'exported') actions.push(`<button data-exp-archive="${p.id}">归档</button>`);
+    const tree = (p.directory_tree || []).map((v) =>
+      `<div class="meta">${esc(v.name)}：${(v.children || []).map((c) => esc(c.name)).join('、') || '—'}</div>`).join('');
+    const diffs = (diff.warnings || []).slice(0, 6).map((w) =>
+      `<div class="note" style="color:${w.level === 'blocking' ? 'var(--red)' : 'var(--amber)'}">[${esc(w.code)}] ${esc(w.message)}</div>`).join('');
+    return `<div class="row"><div class="main-info" style="flex:1;min-width:340px">
+      <b>组装包 ${esc(p.id)}</b> ${badge(p.status)}
+      <span class="badge ${gate.can_export ? 'ok' : 'err'}">${gate.can_export ? '门禁放行' : '门禁阻断'}</span>
+      <div class="meta">项目 ${esc(p.project_name || p.project_id)} · 节点 ${st.nodes ?? 0} · 章节 ${st.sections ?? 0} · 证据 ${st.evidence ?? 0} · 响应 ${st.responses ?? 0} · 指纹 ${esc(String(p.manifest_sha256 || '').slice(0, 14))}…</div>
+      <div class="meta">${esc(gate.reason || (p.export_sha256 ? '导出摘要 ' + String(p.export_sha256).slice(0, 12) + '… · 确认凭据 ' + (p.confirm_code || '') : '预览快照，未正式导出'))}</div>
+      <details><summary class="meta" style="cursor:pointer;color:var(--brand)">查看目录树、四类索引与差异报告</summary>
+        ${tree}
+        <div class="meta">目录 ${(ix.table_of_contents || []).length} · 附件 ${(ix.attachment_index || []).length} · 证据 ${(ix.evidence_index || []).length} · 响应清单 ${(ix.response_list || []).length} · 差异告警 ${diff.warning_count || 0}</div>
+        ${diffs || '<div class="note">无差异告警</div>'}
+      </details></div><div class="act">${actions.join('')}</div></div>`;
+  }).join('') : '<div class="empty">暂无组装包：选择项目后点击「实时组装预览」或「生成组装包快照」</div>';
+}
+
+document.getElementById('previewAssembly').addEventListener('click', async () => {
+  const pid = document.getElementById('asmProject').value;
+  if (!pid) return toast('请先选择项目', true);
+  try {
+    const a = await api('GET', '/export-packages/preview?project_id=' + encodeURIComponent(pid));
+    const tree = (a.directory_tree || []).map((v) =>
+      `<div class="meta">${esc(v.name)}：${(v.children || []).map((c) => esc(c.name)).join('、') || '—'}</div>`).join('');
+    const warns = (a.diff_report.warnings || []).map((w) =>
+      `<div class="note" style="color:${w.level === 'blocking' ? 'var(--red)' : 'var(--amber)'}">[${esc(w.level_label || w.level)}][${esc(w.code)}] ${esc(w.message)}</div>`).join('');
+    document.getElementById('assemblyPreviewBox').innerHTML = `
+      <div class="row"><div class="main-info" style="flex:1;min-width:340px">
+        <b>实时组装预览 · ${esc(a.project_name || pid)}</b>
+        <span class="badge ${a.gate.can_export ? 'ok' : 'err'}">${a.gate.can_export ? '导出门禁已放行' : '导出门禁阻断'}</span>
+        <div class="meta">节点 ${a.stats.nodes} · 章节 ${a.stats.sections} · 附件 ${a.stats.files} · 证据 ${a.stats.evidence} · 参数响应 ${a.stats.responses} · 冻结报价 ${a.stats.has_frozen_quote ? '有' : '无'}</div>
+        <div class="meta">清单指纹 ${esc(a.manifest_sha256)}</div>
+        ${tree}
+        ${warns || '<div class="note">无差异告警</div>'}
+        <div class="note">${esc(a.gate.reason || a.compliance_note)}</div>
+      </div></div>`;
+    toast(a.gate.can_export ? '组装预览完成，门禁已放行，可正式导出' : `组装预览完成，门禁阻断：${a.gate.reason}`, !a.gate.can_export);
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('buildAssembly').addEventListener('click', async () => {
+  const pid = document.getElementById('asmProject').value;
+  if (!pid) return toast('请先选择项目', true);
+  try {
+    const p = await api('POST', '/export-packages', { project_id: pid });
+    toast(`组装包 ${p.id} 已生成（${p.stats.nodes} 节点，指纹 ${p.manifest_sha256.slice(0, 10)}…）`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('exportPackagesList').addEventListener('click', async (e) => {
+  const bExp = e.target.closest('button[data-exp-export]');
+  if (bExp) {
+    if (bExp.dataset.can !== '1') {
+      toast('6.12 导出门禁未放行，禁止导出；请先整改阻断级问题并完成人工复核', true);
+      return goTab('check');
+    }
+    const code = prompt('请输入授权人导出二次确认凭据（导出将写入不可篡改摘要与审计留痕）：');
+    if (code === null || !code.trim()) return;
+    try {
+      const r = await api('POST', `/export-packages/${bExp.dataset.expExport}/export`, { confirm_code: code.trim() });
+      toast(`正式导出完成：${r.export_sha256.slice(0, 12)}…（结构化清单，不含 CA 介质）`);
+      await refreshAll();
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const bArch = e.target.closest('button[data-exp-archive]');
+  if (bArch) {
+    try { await api('POST', `/export-packages/${bArch.dataset.expArchive}/archive`, {}); toast('组装包已归档'); await refreshAll(); }
+    catch (err) { toast(err.message, true); }
+  }
+});
+
+// ---------- Phase 4 · 6.13 统计与管理驾驶舱 ----------
+const STAGE_ZH = {
+  draft: '草稿', pending_eval: '待评估', evaluating: '评估中', approved: '已立项',
+  compiling: '编制中', pending_review: '待复核', rectifying: '整改中', pending_final: '待最终确认',
+  frozen: '已冻结', exported: '已导出', archived: '已归档', cancelled: '已取消',
+};
+async function loadMetrics() {
+  const m = await api('GET', '/management-dashboard');
+  const k = m.kpis;
+  const stage = Object.entries(k.stage_distribution || {}).map(([s, n]) => `${STAGE_ZH[s] || s} ${n}`).join(' · ') || '无项目';
+  const cards = [
+    ['项目总数', k.project_count, stage, ''],
+    ['逾期任务', k.overdue_tasks, `共 ${k.task_total} 项`, k.overdue_tasks ? 'alert' : ''],
+    ['风险总数', k.risk_count, `高/阻断 ${k.high_risk_count} 项`, k.high_risk_count ? 'warn' : ''],
+    ['解析成功率', k.parse_success_rate + '%', `共 ${k.parse_total} 个任务`, ''],
+    ['要素确认率', k.element_confirm_rate + '%', `共 ${k.element_total} 项`, ''],
+    ['知识引用率', k.citation_rate + '%', `引用章节 / ${k.section_total}`, ''],
+    ['报价版本数', k.quote_version_count, `${k.quote_project_count} 个项目`, ''],
+    ['导出成功率', k.export_success_rate + '%', `共 ${k.export_total} 包`, k.export_success_rate < 100 ? 'warn' : 'teal'],
+    ['复盘问题数', k.retro_issue_count, '解析失败/高风险/阻断检查/争议响应/逾期', k.retro_issue_count ? 'warn' : ''],
+    ['S 级商机', k.opportunity_s_count, `有效知识 ${k.knowledge_active}`, ''],
+  ];
+  document.getElementById('metricsKpis').innerHTML = cards.map(([l, v, s, cls]) =>
+    `<div class="metric-card ${cls}"><div class="mv">${v}</div><div class="ml">${l}</div><div class="ms">${esc(s)}</div></div>`).join('');
+
+  const R = m.reports;
+  const progress = (R.project_progress || []).map((p) =>
+    `<div class="row"><div class="main-info" style="flex:1;min-width:280px"><b>${esc(p.name)}</b> ${badge(p.status)}
+      <div class="meta">文件 ${p.files} · 要素 ${p.confirmed_elements}/${p.elements} · 报价 ${p.quotes} · 章节 ${p.sections} · 审批 ${p.approval_steps}/5 · 检查 ${p.checks} · 导出 ${p.exports}</div>
+      <div class="mini-bar"><i style="width:${p.readiness_percent}%"></i></div></div>
+      <div class="badge ok">就绪度 ${p.readiness_percent}%</div></div>`).join('') || '<div class="empty">暂无项目</div>';
+  const risks = (R.risk_ranking || []).slice(0, 12).map((r) =>
+    `<div class="row"><div class="main-info"><span class="badge ${r.level === 'high' || r.level === 'blocking' ? 'err' : 'warn'}">#${r.rank} ${esc(r.level)}</span>
+      <b>${esc(r.title)}</b><div class="meta">项目 ${esc(r.project_id)} · 状态 ${esc(r.status)}</div></div></div>`).join('') || '<div class="empty">暂无风险记录</div>';
+  const expiry = (R.evidence_expiry || []).slice(0, 12).map((e) =>
+    `<div class="row"><div class="main-info"><b>${esc(e.name)}</b>
+      <span class="badge ${e.state === 'expired' ? 'err' : 'warn'}">${e.state === 'expired' ? '已过期' : '60天内到期'}</span>
+      <div class="meta">${esc(e.table)} · 有效期 ${esc(e.valid_until)} · ${e.days_left < 0 ? '已逾期 ' + Math.abs(e.days_left) : '剩余 ' + e.days_left} 天 · 来源 ${esc(e.source_file || '—')}</div></div></div>`).join('') || '<div class="empty">无过期或临期证据</div>';
+  const trend = (R.quote_trend || []).map((t) =>
+    `<div class="row"><div class="main-info"><b>项目 ${esc(t.project_id)}</b> <span class="badge">${t.versions} 版</span>
+      <div class="meta">首次 ¥${t.first_total} → 末次 ¥${t.last_total} · 变动 ${t.change_rate}% · 区间 ¥${t.min_total}~¥${t.max_total} · 冻结价 ${t.frozen_total == null ? '未冻结' : '¥' + t.frozen_total} · 公式 ${esc((t.formula_versions || []).join('、'))}</div></div></div>`).join('') || '<div class="empty">暂无报价版本</div>';
+  const audit = (R.audit_activity || []).map((a) =>
+    `<span class="badge">${esc(a.action)} × ${a.count}</span>`).join(' ');
+  document.getElementById('metricsReports').innerHTML = `
+    <div class="report-hd"><b>项目进度表</b><span class="hd-sub">READINESS</span></div>${progress}
+    <div class="report-hd"><b>风险排行</b><span class="hd-sub">RISK RANKING</span></div>${risks}
+    <div class="report-hd"><b>证据过期表</b><span class="hd-sub">EVIDENCE EXPIRY</span></div>${expiry}
+    <div class="report-hd"><b>报价变动分析</b><span class="hd-sub">QUOTE TREND</span></div>${trend}
+    <div class="report-hd"><b>审计活跃度</b><span class="hd-sub">AUDIT ACTIVITY</span></div>
+    <div class="row"><div class="main-info">${audit || '<span class="note">暂无审计记录</span>'}</div></div>`;
+}
+document.getElementById('refreshMetrics').addEventListener('click', () =>
+  loadMetrics().catch((e) => toast(e.message, true)));
+
+// ---------- 科技化便捷交互：待办首屏默认展开 / 命令面板 / 主题 / 分组折叠 ----------
+(function initTechUI() {
+  // 常用待办：默认首屏展开，可折叠并记住选择
+  const todoWrap = document.getElementById('todoWrap');
+  const todoToggle = document.getElementById('todoToggle');
+  const applyTodo = (expanded) => {
+    todoWrap.classList.toggle('expanded', expanded);
+    todoToggle.textContent = expanded ? '▾ 收起待办' : '▸ 展开待办';
+    todoToggle.dataset.expanded = expanded ? '1' : '0';
+  };
+  applyTodo(localStorage.getItem('abs.todo.expanded') !== '0');
+  todoToggle.addEventListener('click', () => {
+    const next = todoToggle.dataset.expanded !== '1';
+    applyTodo(next);
+    localStorage.setItem('abs.todo.expanded', next ? '1' : '0');
+  });
+  document.getElementById('homeRefresh').addEventListener('click', () =>
+    loadDashboard().then(() => toast('待办与指标已刷新')).catch((e) => toast(e.message, true)));
+
+  // 主题切换：默认科技深色，支持明亮模式
+  const themeBtn = document.getElementById('themeBtn');
+  const applyTheme = (t) => {
+    document.documentElement.dataset.theme = t;
+    themeBtn.textContent = t === 'tech' ? '◐ 明亮' : '◐ 科技';
+  };
+  applyTheme(localStorage.getItem('abs.theme') === 'light' ? 'light' : 'tech');
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'tech' ? 'light' : 'tech';
+    applyTheme(next);
+    localStorage.setItem('abs.theme', next);
+  });
+
+  // 全局命令面板（Ctrl+K / 点击直达按钮）
+  const overlay = document.getElementById('cmdOverlay');
+  const input = document.getElementById('cmdInput');
+  const list = document.getElementById('cmdList');
+  const CMDS = [
+    ...Object.entries(NAV_LABELS).map(([nav, label]) => ({
+      label, group: '面板', icon: '▸', nav,
+    })),
+    { label: '刷新全部数据', group: '动作', icon: '↻', action: () => refreshAll() },
+    { label: '切换科技深色 / 明亮模式', group: '动作', icon: '◐', action: () => themeBtn.click() },
+    { label: '展开 / 收起常用待办', group: '动作', icon: '▾', action: () => todoToggle.click() },
+    { label: '收起 / 展开侧栏', group: '动作', icon: '☰', action: () => document.getElementById('toggleSide').click() },
+  ];
+  let filtered = CMDS, sel = 0;
+  const renderCmd = () => {
+    list.innerHTML = filtered.length ? filtered.map((c, i) =>
+      `<div class="cmd-item ${i === sel ? 'sel' : ''}" data-i="${i}"><span class="ci">${c.icon}</span>` +
+      `${esc(c.label)}<span class="cg">${esc(c.group)}</span></div>`).join('')
+      : '<div class="empty">无匹配功能</div>';
+  };
+  const openCmd = () => {
+    overlay.hidden = false; input.value = ''; filtered = CMDS; sel = 0; renderCmd();
+    setTimeout(() => input.focus(), 20);
+  };
+  const closeCmd = () => { overlay.hidden = true; };
+  const exec = (c) => {
+    closeCmd();
+    if (c.nav) goTab(c.nav);
+    else if (c.action) c.action();
+  };
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    filtered = q ? CMDS.filter((c) => (c.label + ' ' + c.group + ' ' + (c.nav || '')).toLowerCase().includes(q)) : CMDS;
+    sel = 0; renderCmd();
+  });
+  list.addEventListener('click', (e) => {
+    const it = e.target.closest('.cmd-item');
+    if (it) exec(filtered[Number(it.dataset.i)]);
+  });
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeCmd(); });
+  document.getElementById('cmdBtn').addEventListener('click', openCmd);
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); overlay.hidden ? openCmd() : closeCmd(); return; }
+    if (overlay.hidden) return;
+    if (e.key === 'Escape') { closeCmd(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, filtered.length - 1); renderCmd(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); renderCmd(); }
+    else if (e.key === 'Enter' && filtered[sel]) { e.preventDefault(); exec(filtered[sel]); }
+  });
+})();
 
 document.getElementById('refreshAudit').addEventListener('click', loadAudit);
 refreshAll();

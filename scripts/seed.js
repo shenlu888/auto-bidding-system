@@ -25,9 +25,12 @@ const SAMPLES = [
   '会展物料及易拉宝制作采购',
 ];
 
+const existingByCode = new Map(domain.listProjects(orgId, actor).map((p) => [p.code, p.id]));
 const created = [];
 for (const [i, name] of SAMPLES.entries()) {
-  const p = domain.createProject({ orgId, name, code: `HIST-2026-${String(i + 1).padStart(3, '0')}`, source: '历史样本', actor });
+  const code = `HIST-2026-${String(i + 1).padStart(3, '0')}`;
+  if (existingByCode.has(code)) { created.push(existingByCode.get(code)); continue; }
+  const p = domain.createProject({ orgId, name, code, source: '历史样本', actor });
   const f = domain.uploadFile({ orgId, projectId: p.id, name: '招标文件.pdf', category: 'tender_doc', content: `${name}|sample-${i}`, actor });
   const t = domain.createParseTask({ orgId, projectId: p.id, fileId: f.id, actor });
   domain.executeParseTask(orgId, t.id);
@@ -136,4 +139,36 @@ if (domain.listParamResponses(orgId, actor).length === 0) {
   console.log(`[seed] phase4 check report: ${chk.id} status=${chk.status} can_export=${chk.can_export} blocking=${chk.counts.blocking}`);
 }
 
+// Phase 4 · 6.11 文件组装与导出演示样本（幂等：仅当导出包为空时写入）
+if (domain.listExportPackages(orgId, actor).length === 0) {
+  const clean = domain.createProject({ orgId, name: '6.11 组装导出演示（门禁全绿）', code: 'DEMO-611-001', actor });
+  domain.uploadFile({ orgId, projectId: clean.id, name: '招标文件.pdf', category: 'tender_doc', content: 'clean-demo', actor });
+  domain.addElement({ orgId, projectId: clean.id, kind: 'qualification', title: '具备有效营业执照', actor });
+  domain.addElement({ orgId, projectId: clean.id, kind: 'disqualification', title: '报价不得超过预算', actor });
+  for (const el of domain.listElements(orgId, actor, { projectId: clean.id })) {
+    domain.confirmElement(orgId, el.id, 'approve', actor);
+  }
+  const evidence = domain.listCompanyRecords(orgId, 'company_qualification', actor)[0];
+  const q = domain.calculateQuote({ orgId, projectId: clean.id,
+    items: [{ name: '条幅', qty: 10, unit_cost: 30, unit_price: 50 }], actor });
+  domain.submitQuoteReview(orgId, q.id, actor);
+  domain.confirmQuote(orgId, q.id, actor);
+  domain.freezeQuote(orgId, q.id, actor);
+  const sec = domain.generateSection({ orgId, projectId: clean.id, chapter: '资格响应', mode: 'strict',
+    evidenceIds: evidence ? [evidence.id] : [], actor });
+  domain.reviewSection(orgId, sec.id, 'confirm', actor);
+  domain.initApproval(orgId, clean.id, actor);
+  for (let i = 1; i <= 5; i++) domain.decideApproval(orgId, clean.id, { step: i, decision: 'approve' }, actor);
+  const chk = domain.runPreExportCheck(orgId, { projectId: clean.id }, actor);
+  if (chk.can_export) domain.reviewCheckReport(orgId, chk.id, { decision: 'approve' }, actor);
+  const pkg = domain.buildExportPackage(orgId, { projectId: clean.id, note: '演示全绿组装导出' }, actor);
+  const exported = domain.exportExportPackage(orgId, pkg.id, { confirm_code: 'EXP-DEMO-001' }, actor);
+  domain.archiveExportPackage(orgId, exported.id, actor);
+  const blockedPreview = domain.buildExportPackage(orgId, { projectId: created[3],
+    note: '差异报告演示（门禁未放行，禁止导出）' }, actor);
+  console.log(`[seed] phase4 6.11 export: ${pkg.id} -> ${exported.status} (nodes ${pkg.stats.nodes}, evidence ${pkg.stats.evidence}); blocked preview ${blockedPreview.id} can_export=${blockedPreview.gate.can_export}`);
+}
+
+const mgmt = domain.getManagementDashboard(orgId, actor);
+console.log('[seed] phase4 6.13 metrics:', JSON.stringify(mgmt.kpis));
 console.log('[seed] dashboard:', JSON.stringify(domain.dashboard(orgId, actor)));
