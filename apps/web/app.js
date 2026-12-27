@@ -42,6 +42,7 @@ async function loadDashboard() {
     ['项目', d.projects], ['文件', d.files], ['解析成功', d.parse_tasks.succeeded],
     ['解析待办', d.parse_tasks.pending], ['解析失败', d.parse_tasks.failed], ['待确认要素', d.elements_pending],
     ['报价单', d.quotes], ['商机', d.opportunities], ['S级商机', d.opportunities_s], ['公司资料', d.company_active],
+    ['递交包', d.submission_packets], ['递交回执', d.submission_receipts],
   ].map(([l, n]) => `<div class="kpi"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
 }
 
@@ -166,7 +167,7 @@ async function loadAudit() {
 async function refreshAll() {
   const tasks = [loadDashboard, loadProjects, loadFiles, loadParse, loadElements, loadQuotes,
     loadEstimates, loadKnowledge, loadOpportunities, loadCompany, loadSections, loadApprovals,
-    loadDelivery, loadAudit];
+    loadDelivery, loadSubmissionPackets, loadAudit];
   for (const fn of tasks) {
     try { await fn(); } catch (e) { toast(`${fn.name}: ${e.message}`, true); }
   }
@@ -538,6 +539,107 @@ document.getElementById('bidOpeningsList').addEventListener('click', async (e) =
   try {
     const r = await api('POST', `/bid-openings/${b.dataset.compare}/compare`, { competitors });
     toast(`唱标辅助对照完成：我方价格排序第 ${r.comparison.price_rank}`); await refreshAll();
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- Phase 3 · P2：CA 授权递交对接 ----------
+async function loadSubmissionPackets() {
+  const rows = await api('GET', '/submission-packets');
+  document.getElementById('submissionPacketsList').innerHTML = rows.length ? rows.map((p) => {
+    const checks = (p.readiness && p.readiness.checks) || [];
+    const failed = checks.filter((c) => !c.pass);
+    const items = p.items || [];
+    const actions = [];
+    if (p.status === 'ready') actions.push(`<button data-pkt-confirm="${p.id}">二次确认</button>`);
+    if (p.status === 'confirmed') actions.push(`<button data-pkt-receipt="${p.id}">登记回执</button>`);
+    return `<div class="row"><div class="main-info" style="flex:1;min-width:340px"><b>递交包 ${esc(p.id)}</b> ${badge(p.status)} <span class="badge">${esc(p.platform)}</span>
+      <div class="meta">项目 ${esc(p.project_name || p.project_id)} · 清单 ${items.length} 项 · 指纹 ${esc(String(p.manifest_sha256 || '').slice(0, 16))}… · 门禁 ${checks.length - failed.length}/${checks.length} 通过</div>
+      <div class="meta">确认凭据 ${esc(p.confirm_code || '—')}${p.confirmed_by ? ' · 确认人 ' + esc(p.confirmed_by) : ''}${p.receipt_id ? ' · 回执 ' + esc(p.receipt_id) : ''}</div>
+      <div class="note">${esc(p.compliance_note || '')}</div>
+      <details><summary class="meta" style="cursor:pointer;color:var(--brand)">查看清单与本地操作步骤 (${items.length + (p.checklist || []).length} 项)</summary>
+        <div class="meta">清单：${items.map((i) => esc(i.name) + ' [' + esc(String(i.sha256).slice(0, 10)) + '…]').join(' · ') || '—'}</div>
+        <div class="meta">操作指引：${(p.checklist || []).map((c, idx) => (idx + 1) + '. ' + esc(c)).join(' ｜ ')}</div>
+      </details></div>
+      <div class="act">${actions.join('')}</div></div>`;
+  }).join('') : '<div class="empty">暂无递交包：检查门禁全绿后点击「生成递交包」</div>';
+  const receipts = rows.flatMap((p) => p.receipts || []);
+  document.getElementById('submissionReceiptsList').innerHTML = receipts.length ? receipts.map((r) => `
+    <div class="row"><div class="main-info"><b>回执 ${esc(r.platform_receipt_no)}</b> ${badge(r.status)}
+      <div class="meta">递交包 ${esc(r.packet_id)} · 回执单 ${esc(r.receipt_file)} · 指纹核对 ${esc(String(r.packet_manifest_sha256 || '').slice(0, 12))}… · 操作人 ${esc(r.operator_id)}</div>
+      <div class="note">${esc(r.compliance_attestation)}</div></div>
+      <div class="act">${r.status === 'registered' ? `<button data-rcpt-verify="${r.id}">复核归档</button>` : ''}</div></div>`).join('') : '<div class="empty">暂无递交回执</div>';
+}
+
+document.getElementById('checkReadiness').addEventListener('click', async () => {
+  const pid = document.getElementById('fileProject').value;
+  if (!pid) return toast('请先选择项目', true);
+  try {
+    const r = await api('GET', `/projects/${pid}/submission-readiness`);
+    document.getElementById('readinessBox').innerHTML = `<div class="row"><div class="main-info" style="flex:1;min-width:340px">
+      <b>递交门禁检查 · ${esc(pid)}</b> <span class="badge ${r.ready ? 'ok' : 'err'}">${r.ready ? '全绿 · 可递交' : '未通过 · 禁止生成包'}</span>
+      <div class="meta">${r.checks.map((c) => `<span class="badge ${c.pass ? 'ok' : 'err'}">${c.pass ? '✓' : '✗'} ${esc(c.key)}</span>`).join(' ')}</div>
+      ${r.checks.filter((c) => !c.pass).map((c) => `<div class="note" style="color:var(--red)">${esc(c.label)}：${esc(c.reason)}</div>`).join('')}
+    </div></div>`;
+    toast(r.ready ? '7 项门禁全绿，可生成递交包' : `门禁未全绿：${r.checks.filter((c) => !c.pass).length} 项待处理`, !r.ready);
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('createPacket').addEventListener('click', async () => {
+  const pid = document.getElementById('fileProject').value;
+  if (!pid) return toast('请先选择项目', true);
+  try {
+    const p = await api('POST', '/submission-packets', { project_id: pid });
+    toast(`递交包 ${p.id} 已生成：清单 ${p.items.length} 项，指纹 ${p.manifest_sha256.slice(0, 10)}…`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('confirmPacket').addEventListener('click', async () => {
+  const code = document.getElementById('packetConfirmCode').value.trim();
+  if (!code) return toast('请填写逐项目二次确认凭据', true);
+  const rows = await api('GET', '/submission-packets');
+  const pid = document.getElementById('fileProject').value;
+  const pkt = rows.find((p) => p.project_id === pid && p.status === 'ready');
+  if (!pkt) return toast('当前项目无 ready 状态的递交包，请先检查门禁并生成包', true);
+  try {
+    await api('POST', `/submission-packets/${pkt.id}/confirm`, { confirm_code: code });
+    document.getElementById('packetConfirmCode').value = '';
+    toast('二次确认已留痕；请在本地插 KEY 完成签章递交后登记回执'); await refreshAll();
+  } catch (e) { toast(e.message, true); }
+});
+
+document.getElementById('submissionPacketsList').addEventListener('click', async (e) => {
+  const btnConfirm = e.target.closest('button[data-pkt-confirm]');
+  if (btnConfirm) {
+    const code = prompt('请输入逐项目二次确认凭据（须审批第 5 级通过，CA 介质不云端托管）：');
+    if (code === null) return;
+    try { await api('POST', `/submission-packets/${btnConfirm.dataset.pktConfirm}/confirm`, { confirm_code: code.trim() }); toast('二次确认已留痕'); await refreshAll(); }
+    catch (err) { toast(err.message, true); }
+    return;
+  }
+  const btnReceipt = e.target.closest('button[data-pkt-receipt]');
+  if (btnReceipt) {
+    const no = prompt('请输入合肥优质采平台递交回执编号：');
+    if (no === null) return;
+    const file = prompt('请输入回执单路径/文件名：');
+    if (file === null) return;
+    const manifest = prompt('可选：核对递交包清单指纹（留空自动匹配包内指纹）：');
+    if (manifest === null) return;
+    try {
+      const body = { platform_receipt_no: no.trim(), receipt_file: file.trim() };
+      if (manifest.trim()) body.packet_manifest_sha256 = manifest.trim();
+      await api('POST', `/submission-packets/${btnReceipt.dataset.pktReceipt}/receipt`, body);
+      toast('回执已登记并通过清单指纹校验'); await refreshAll();
+    } catch (err) { toast(err.message, true); }
+  }
+});
+
+document.getElementById('submissionReceiptsList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-rcpt-verify]');
+  if (!b) return;
+  try {
+    await api('POST', `/submission-receipts/${b.dataset.rcptVerify}/verify`, { decision: 'approve' });
+    toast('回执复核通过并归档'); await refreshAll();
   } catch (err) { toast(err.message, true); }
 });
 

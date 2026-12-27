@@ -83,6 +83,30 @@ if (domain.listCaLedger(orgId, actor).length === 0) {
   for (let i = 1; i <= 5; i++) domain.decideApproval(orgId, demoProject, { step: i, decision: 'approve' }, actor);
   domain.confirmCaSubmission({ orgId, projectId: demoProject, confirmCode: 'CA-DEMO-001',
     note: '演示授权递交二次确认', actor });
+
+  // Phase 3 · P2 完整演示：门禁全绿 → 递交包 → 二次确认 → 回执登记 → 复核归档
+  const p2Project = created[3];
+  const q = domain.estimateQuote({ orgId, projectId: p2Project, target_margin: 0.3,
+    items: [{ name: '喷绘布', spec_craft: '520g', qty: 10, unit: '平方米', unit_cost: 18 }], actor });
+  domain.confirmQuote(orgId, domain.finalizeQuote(orgId, q.id, {}, actor).id, actor);
+  domain.freezeQuote(orgId, q.id, actor);
+  const sec = domain.generateSection({ orgId, projectId: p2Project, chapter: '资格响应', mode: 'strict', actor });
+  domain.reviewSection(orgId, sec.id, 'confirm', actor);
+  const reg2 = domain.addRegistration({ orgId, projectId: p2Project, deposit_amount: 0, actor });
+  domain.transitionRegistration(orgId, reg2.id, 'registered', {}, actor);
+  domain.initApproval(orgId, p2Project, actor);
+  for (let i = 1; i <= 5; i++) domain.decideApproval(orgId, p2Project, { step: i, decision: 'approve' }, actor);
+  const readiness = domain.getSubmissionReadiness(orgId, { projectId: p2Project }, actor);
+  if (readiness.ready) {
+    const pkt = domain.createSubmissionPacket(orgId, { projectId: p2Project }, actor);
+    domain.confirmSubmissionPacket(orgId, pkt.id, { confirmCode: 'CA-P2-DEMO-001' }, actor);
+    const { receipt } = domain.registerSubmissionReceipt(orgId, pkt.id, {
+      platform_receipt_no: 'HEFEI-CA-20260001', receipt_file: '回执单_HEFEI-CA-20260001.pdf',
+      receipt_sha256: 'demo-receipt-sha256', packet_manifest_sha256: pkt.manifest_sha256,
+    }, actor);
+    domain.verifySubmissionReceipt(orgId, receipt.id, { decision: 'approve' }, actor);
+    console.log(`[seed] phase3 P2 packet ${pkt.id} -> archived (readiness ${readiness.checks.length}/${readiness.checks.length})`);
+  }
   console.log('[seed] phase3 samples: 2 CA ledger, 1 registration, 1 bid opening, 1 CA submission');
 }
 

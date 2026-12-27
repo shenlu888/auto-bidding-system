@@ -57,6 +57,9 @@ class Store {
       ca_submissions: {},
       registration_ledger: {},
       bid_openings: {},
+      // Phase 3 · P2：CA 授权递交包与回执
+      submission_packets: {},
+      submission_receipts: {},
       audit_logs: [],
       idempotency: {},
     };

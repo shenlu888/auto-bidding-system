@@ -123,6 +123,22 @@ const STATE_MACHINES = Object.freeze({
     completed: [],
     cancelled: [],
   },
+  // Phase 3 · P2：CA 授权递交包
+  submission_packet: {
+    preparing: ['ready', 'cancelled'],
+    ready: ['confirmed', 'cancelled'],
+    confirmed: ['submitted', 'voided'],
+    submitted: ['archived'],
+    archived: [],
+    cancelled: [],
+    voided: [],
+  },
+  // Phase 3 · P2：递交回执
+  submission_receipt: {
+    registered: ['verified', 'rejected'],
+    rejected: ['registered'],
+    verified: [],
+  },
 });
 
 function assertTransition(kind, from, to) {

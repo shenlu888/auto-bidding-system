@@ -171,6 +171,22 @@ function buildRoutes(domain) {
   reg('POST', `${P}/bid-openings/:id/compare`, ({ orgId, body, actor, requestId, pathname }) =>
     domain.recordBidComparison(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
 
+  // ---------- Phase 3 · P2：CA 授权递交对接（7 条路由） ----------
+  reg('GET', `${P}/projects/:id/submission-readiness`, ({ orgId, actor, requestId, pathname }) =>
+    domain.getSubmissionReadiness(orgId, { projectId: pathname.split('/')[4] }, actor, requestId));
+  reg('POST', `${P}/submission-packets`, ({ orgId, body, actor, requestId }) =>
+    domain.createSubmissionPacket(orgId, body || {}, { ...actor, requestId }, requestId), true);
+  reg('GET', `${P}/submission-packets`, ({ orgId, actor, url }) =>
+    domain.listSubmissionPackets(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
+  reg('GET', `${P}/submission-packets/:id`, ({ orgId, actor, pathname }) =>
+    domain.getSubmissionPacket(orgId, pathname.split('/')[4], actor));
+  reg('POST', `${P}/submission-packets/:id/confirm`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.confirmSubmissionPacket(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/submission-packets/:id/receipt`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.registerSubmissionReceipt(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/submission-receipts/:id/verify`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.verifySubmissionReceipt(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
+
   // 审计日志
   reg('GET', `${P}/audit-logs`, ({ orgId, actor, url }) =>
     domain.listAudit(orgId, actor, {

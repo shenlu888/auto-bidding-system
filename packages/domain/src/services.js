@@ -417,6 +417,9 @@ class DomainService {
       bid_openings: this.store.list('bid_openings', orgId).length,
       due_reminders: this.store.list('bid_openings', orgId)
         .filter((o) => o.status === 'scheduled' && new Date(o.remind_at).getTime() <= Date.now()).length,
+      // Phase 3 · P2 递交包与回执
+      submission_packets: this.store.list('submission_packets', orgId).length,
+      submission_receipts: this.store.list('submission_receipts', orgId).length,
     };
   }
 

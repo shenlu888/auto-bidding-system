@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phase 3 · P2 路由与状态机流程图</title>
+<style>
+  :root{
+    --bg:#f8fafc; --card:#ffffff; --ink:#1e293b; --muted:#64748b; --line:#e2e8f0;
+    --blue:#2563eb; --blue-bg:#eff6ff; --green:#16a34a; --green-bg:#f0fdf4;
+    --orange:#ea580c; --orange-bg:#fff7ed; --red:#dc2626; --red-bg:#fef2f2;
+    --purple:#7c3aed; --purple-bg:#f5f3ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif;line-height:1.6;padding:32px 20px}
+  .wrap{max-width:1120px;margin:0 auto}
+  header{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 28px;margin-bottom:24px;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+  header h1{font-size:21px;font-weight:700}
+  header p{color:var(--muted);font-size:13px;margin-top:6px}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px;margin-left:8px;vertical-align:middle}
+  .b-blue{background:var(--blue-bg);color:var(--blue)}
+  .b-orange{background:var(--orange-bg);color:var(--orange)}
+  section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px 28px;margin-bottom:22px;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+  section h2{font-size:16px;font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:10px}
+  section h2 .no{width:24px;height:24px;border-radius:7px;background:var(--blue);color:#fff;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+  .sub{color:var(--muted);font-size:12px;margin-bottom:20px}
+
+  /* 路由主流程卡片 */
+  .flow{display:flex;flex-direction:column;align-items:stretch;gap:0}
+  .node{background:var(--card);border:1.5px solid var(--line);border-radius:11px;padding:14px 18px;display:flex;gap:14px;align-items:flex-start;transition:.15s}
+  .node:hover{border-color:var(--blue);box-shadow:0 4px 14px rgba(37,99,235,.10)}
+  .node .step{flex:0 0 30px;height:30px;border-radius:50%;background:var(--blue);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;margin-top:2px}
+  .node .body{flex:1}
+  .route{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .method{font-size:11px;font-weight:800;padding:2px 8px;border-radius:5px;letter-spacing:.5px}
+  .m-get{background:var(--green-bg);color:var(--green)}
+  .m-post{background:var(--blue-bg);color:var(--blue)}
+  .path{font-family:Consolas,"Courier New",monospace;font-size:13px;font-weight:700;color:var(--ink)}
+  .perm{font-size:11px;color:var(--purple);background:var(--purple-bg);padding:2px 8px;border-radius:5px;margin-left:auto}
+  .desc{font-size:12.5px;color:var(--muted);margin-top:6px}
+  .desc b{color:var(--ink)}
+  .arrow{height:28px;display:flex;justify-content:center;align-items:center;color:var(--blue);font-size:12px;position:relative}
+  .arrow::before{content:"";width:2px;height:100%;background:linear-gradient(var(--blue),var(--blue));opacity:.55}
+  .arrow span{position:absolute;background:var(--bg);padding:0 8px;font-weight:700;color:var(--blue)}
+
+  /* 红线人工区 */
+  .manual{border:2px dashed var(--orange);background:var(--orange-bg);border-radius:11px;padding:15px 18px;margin:4px 0}
+  .manual .t{font-weight:700;color:var(--orange);font-size:13.5px;display:flex;align-items:center;gap:8px}
+  .manual ul{margin:8px 0 0 18px;font-size:12.5px;color:#9a3412}
+  .manual li{margin:2px 0}
+
+  /* 查询路由 */
+  .queries{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+  .qcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fcfdff}
+  .qcard .route{gap:7px}
+  .qcard .desc{margin-top:5px}
+
+  /* 状态机 SVG 容器 */
+  .sm-block{margin-bottom:18px}
+  .sm-title{font-size:13px;font-weight:700;margin-bottom:6px;color:var(--ink)}
+  .sm-title small{font-weight:400;color:var(--muted);margin-left:6px}
+  svg{display:block;width:100%;height:auto;background:#fcfdff;border:1px solid var(--line);border-radius:10px}
+  .st{fill:#fff;stroke:var(--blue);stroke-width:2}
+  .st-start{fill:var(--blue-bg);stroke:var(--blue)}
+  .st-end{fill:var(--green-bg);stroke:var(--green)}
+  .st-bad{fill:var(--red-bg);stroke:var(--red)}
+  .st-txt{font-size:13px;font-weight:700;fill:var(--ink);font-family:Consolas,"Microsoft YaHei",monospace}
+  .lbl{font-size:11.5px;fill:var(--muted)}
+  .lbl-hot{fill:var(--blue);font-weight:700}
+  .lbl-bad{fill:var(--red);font-weight:700}
+  .edge{stroke:var(--blue);stroke-width:1.8;fill:none;marker-end:url(#arr)}
+  .edge-bad{stroke:var(--red);stroke-width:1.6;fill:none;stroke-dasharray:4 3;marker-end:url(#arr-red)}
+  .edge-green{stroke:var(--green);stroke-width:1.8;fill:none;marker-end:url(#arr-green)}
+
+  .legend{display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--muted);margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:10px;height:10px;border-radius:3px;display:inline-block}
+  footer{text-align:center;color:var(--muted);font-size:11.5px;padding:8px 0 20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Phase 3 · P2「合肥优质采 CA 授权递交对接」<span class="badge b-blue">7 条路由</span><span class="badge b-orange">2 组状态机</span></h1>
+  <p>系统编排 + 人工执行 ｜ 严守「CA 介质不云端托管」红线：服务端不存密钥、不代登录、不代签章、不代上传 ｜ 全部接口幂等、组织隔离、关键动作审计留痕</p>
+</header>
+
+<!-- ============ 一、7 条路由主流程 ============ -->
+<section>
+  <h2><span class="no">1</span>7 条路由流程（写入主链路 5 条 + 查询 2 条）</h2>
+  <div class="sub">按执行顺序串联；箭头标注状态推进，橙色虚线框为「系统不参与」的本地授权人工环节</div>
+
+  <div class="flow">
+    <!-- 1 -->
+    <div class="node">
+      <div class="step">1</div>
+      <div class="body">
+        <div class="route"><span class="method m-get">GET</span><span class="path">/api/v1/projects/:id/submission-readiness</span><span class="perm">delivery:read</span></div>
+        <div class="desc"><b>门禁检查</b>：7 项全绿才放行（审批 5 级 / 报价冻结 / 标书签发 / 报名保证金 / CA 有效 / 材料齐备 / 确认码未重复）→ 返回 <b>checks[]</b> 并写审计</div>
+      </div>
+    </div>
+    <div class="arrow"><span>ready = true ｜ 否则阻断返回未过项</span></div>
+
+    <!-- 2 -->
+    <div class="node">
+      <div class="step">2</div>
+      <div class="body">
+        <div class="route"><span class="method m-post">POST</span><span class="path">/api/v1/submission-packets</span><span class="perm">delivery:ca_submit_confirm</span></div>
+        <div class="desc"><b>生成递交包</b>：汇总已冻结/已签发实体 → items 清单 + <b>manifest_sha256</b> + 操作指引 → 状态 <b>preparing → ready</b>（幂等，一项目一包）</div>
+      </div>
+    </div>
+    <div class="arrow"><span>授权人核对清单 ｜ confirmCode</span></div>
+
+    <!-- 5 -->
+    <div class="node">
+      <div class="step">5</div>
+      <div class="body">
+        <div class="route"><span class="method m-post">POST</span><span class="path">/api/v1/submission-packets/:id/confirm</span><span class="perm">delivery:ca_submit_confirm</span></div>
+        <div class="desc"><b>逐项目二次确认</b>：复用审批第 5 级门禁 + 防重复校验 → 记录 <b>confirm_code / confirmed_by / confirmed_at</b> → 状态 <b>ready → confirmed</b> + 审计</div>
+      </div>
+    </div>
+    <div class="arrow"><span>人工本地递交 ↓</span></div>
+
+    <!-- 人工区 -->
+    <div class="manual">
+      <div class="t">⚠ 本地授权终端（授权人 + CA KEY）· 系统不参与</div>
+      <ul>
+        <li>核对递交包清单文件名、份数与哈希，与系统一致</li>
+        <li>本机插入合肥优质采 CA KEY，登录平台，上传标书与报价材料</li>
+        <li>本地完成签章加密与上传（服务端全程不接触 KEY / 私钥）</li>
+        <li>保存平台回执编号与回执单，回到系统登记回执</li>
+      </ul>
+    </div>
+    <div class="arrow"><span>回执编号 + 回执单哈希</span></div>
+
+    <!-- 6 -->
+    <div class="node">
+      <div class="step">6</div>
+      <div class="body">
+        <div class="route"><span class="method m-post">POST</span><span class="path">/api/v1/submission-packets/:id/receipt</span><span class="perm">delivery:ca_submit_confirm</span></div>
+        <div class="desc"><b>回执登记 + 指纹校验</b>：校验 <b>packet_manifest_sha256</b> 与包一致、必填齐备、无重复 → 建 <b>submission_receipts</b>（registered）→ 包状态 <b>confirmed → submitted</b></div>
+      </div>
+    </div>
+    <div class="arrow"><span>人工复核回执真实性</span></div>
+
+    <!-- 7 -->
+    <div class="node">
+      <div class="step">7</div>
+      <div class="body">
+        <div class="route"><span class="method m-post">POST</span><span class="path">/api/v1/submission-receipts/:id/verify</span><span class="perm">delivery:ca_submit_confirm</span></div>
+        <div class="desc"><b>复核归档</b>：授权人确认回执 → 回执 <b>registered → verified</b> → 包 <b>submitted → archived</b>，全链路审计留痕闭环</div>
+      </div>
+    </div>
+  </div>
+
+  <div style="height:20px"></div>
+  <div class="sm-title">查询类路由 2 条 <small>贯穿全流程，仅只读</small></div>
+  <div class="queries">
+    <div class="qcard">
+      <div class="route"><span class="step" style="flex:0 0 24px;height:24px;font-size:11px;background:var(--muted)">3</span><span class="method m-get">GET</span><span class="path">/api/v1/submission-packets</span><span class="perm">delivery:read</span></div>
+      <div class="desc">递交包列表，支持 <b>?project_id=</b> 过滤</div>
+    </div>
+    <div class="qcard">
+      <div class="route"><span class="step" style="flex:0 0 24px;height:24px;font-size:11px;background:var(--muted)">4</span><span class="method m-get">GET</span><span class="path">/api/v1/submission-packets/:id</span><span class="perm">delivery:read</span></div>
+      <div class="desc">递交包详情：items 清单、manifest 指纹、操作指引、回执状态</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 二、状态机 ============ -->
+<section>
+  <h2><span class="no">2</span>状态机流转图（实体通用约定：ID / 组织 / 状态 / 版本 / 逻辑删除）</h2>
+  <div class="sub">通过 store.update 校验 assertTransition，非法流转抛 ERR_DOMAIN_3001；每次状态变更写审计日志</div>
+
+  <!-- 状态机 A -->
+  <div class="sm-block">
+    <div class="sm-title">A · submission_packet（递交包，prefix: spk）<small>主链路 5 态 + 取消 / 作废 2 个终态</small></div>
+    <svg viewBox="0 0 1080 300" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#2563eb"/></marker>
+        <marker id="arr-red" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#dc2626"/></marker>
+        <marker id="arr-green" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#16a34a"/></marker>
+      </defs>
+
+      <!-- 主线节点 y=70 -->
+      <rect class="st st-start" x="30"  y="70" width="150" height="56" rx="10"/>
+      <text class="st-txt" x="105" y="103" text-anchor="middle">preparing</text>
+
+      <rect class="st" x="240" y="70" width="150" height="56" rx="10"/>
+      <text class="st-txt" x="315" y="103" text-anchor="middle">ready</text>
+
+      <rect class="st" x="450" y="70" width="150" height="56" rx="10"/>
+      <text class="st-txt" x="525" y="103" text-anchor="middle">confirmed</text>
+
+      <rect class="st" x="660" y="70" width="150" height="56" rx="10"/>
+      <text class="st-txt" x="735" y="103" text-anchor="middle">submitted</text>
+
+      <rect class="st st-end" x="870" y="70" width="150" height="56" rx="10"/>
+      <text class="st-txt" x="945" y="103" text-anchor="middle">archived</text>
+
+      <!-- 主线箭头 -->
+      <line class="edge" x1="180" y1="98" x2="236" y2="98"/>
+      <text class="lbl lbl-hot" x="208" y="86" text-anchor="middle">生成包</text>
+
+      <line class="edge" x1="390" y1="98" x2="446" y2="98"/>
+      <text class="lbl lbl-hot" x="418" y="86" text-anchor="middle">二次确认</text>
+
+      <line class="edge" x1="600" y1="98" x2="656" y2="98"/>
+      <text class="lbl lbl-hot" x="628" y="86" text-anchor="middle">回执登记</text>
+
+      <line class="edge-green" x1="810" y1="98" x2="866" y2="98"/>
+      <text class="lbl" x="838" y="86" text-anchor="middle" fill="#16a34a">复核归档</text>
+
+      <!-- 下方分支终态 -->
+      <rect class="st st-bad" x="240" y="218" width="150" height="52" rx="10"/>
+      <text class="st-txt" x="315" y="249" text-anchor="middle">cancelled</text>
+
+      <rect class="st st-bad" x="660" y="218" width="150" height="52" rx="10"/>
+      <text class="st-txt" x="735" y="249" text-anchor="middle">voided</text>
+
+      <!-- preparing -> cancelled -->
+      <path class="edge-bad" d="M105,126 L105,244 L236,244"/>
+      <text class="lbl lbl-bad" x="168" y="234" text-anchor="middle">取消</text>
+
+      <!-- ready -> cancelled -->
+      <path class="edge-bad" d="M315,126 L315,214"/>
+      <text class="lbl lbl-bad" x="330" y="176" text-anchor="start">取消</text>
+
+      <!-- confirmed -> voided -->
+      <path class="edge-bad" d="M525,126 L525,244 L656,244"/>
+      <text class="lbl lbl-bad" x="590" y="234" text-anchor="middle">作废(须理由)</text>
+    </svg>
+  </div>
+
+  <!-- 状态机 B -->
+  <div class="sm-block">
+    <div class="sm-title">B · submission_receipt（递交回执，prefix: srt）<small>登记 → 复核；指纹不符可拒绝后重登</small></div>
+    <svg viewBox="0 0 1080 200" xmlns="http://www.w3.org/2000/svg">
+      <rect class="st st-start" x="80"  y="60" width="180" height="56" rx="10"/>
+      <text class="st-txt" x="170" y="93" text-anchor="middle">registered</text>
+
+      <rect class="st st-end" x="470" y="30" width="180" height="56" rx="10"/>
+      <text class="st-txt" x="560" y="63" text-anchor="middle">verified</text>
+
+      <rect class="st st-bad" x="470" y="120" width="180" height="56" rx="10"/>
+      <text class="st-txt" x="560" y="153" text-anchor="middle">rejected</text>
+
+      <!-- registered -> verified -->
+      <path class="edge-green" d="M260,82 L360,82 L360,58 L466,58"/>
+      <text class="lbl" x="363" y="48" text-anchor="middle" fill="#16a34a">复核通过</text>
+
+      <!-- registered -> rejected -->
+      <path class="edge-bad" d="M260,96 L360,96 L360,148 L466,148"/>
+      <text class="lbl lbl-bad" x="365" y="140" text-anchor="middle">指纹不符 / 不合规</text>
+
+      <!-- rejected -> registered (重登) -->
+      <path class="edge" d="M470,148 L300,148 L300,170 L170,170 L170,118"/>
+      <text class="lbl lbl-hot" x="315" y="188" text-anchor="middle">重新登记</text>
+    </svg>
+  </div>
+
+  <div class="legend">
+    <span><i class="dot" style="background:var(--blue-bg);border:2px solid var(--blue)"></i>起始 / 进行态</span>
+    <span><i class="dot" style="background:var(--green-bg);border:2px solid var(--green)"></i>归档终态</span>
+    <span><i class="dot" style="background:var(--red-bg);border:2px solid var(--red)"></i>取消 / 作废 / 拒绝</span>
+    <span><i class="dot" style="background:var(--orange);"></i>人工本地环节（系统不参与）</span>
+    <span>所有写接口统一 <b>delivery:ca_submit_confirm</b> 权限，复用现有角色，不新增权限点</span>
+  </div>
+</section>
+
+<footer>配套设计文档：Phase3_P2_CA授权递交对接设计.md ｜ 自动投标系统 · 合肥优质采 CA 先行</footer>
+
+</div>
+</body>
+</html>

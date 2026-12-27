@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>自动投标系统 · Phase 3 工作台</title>
+<title>自动投标系统 · Phase 3 · P2 CA 授权递交对接</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header>
-  <div class="brand">自动投标系统 <span>Phase 3 · 报价测算 · 决策依据 · CA 递交与开标</span></div>
+  <div class="brand">自动投标系统 <span>Phase 3 · P2 CA 授权递交对接 · 报价测算 · 决策依据 · 开标</span></div>
   <div class="who">
     <label>身份
       <select id="actor">
@@ -41,7 +41,7 @@
     <button data-tab="company">公司资料库</button>
     <button data-tab="compile">智能编制</button>
     <button data-tab="approval">人工审批</button>
-    <button data-tab="delivery" class="new">递交与开标</button>
+    <button data-tab="delivery" class="new">CA 授权递交与开标</button>
     <button data-tab="audit">审计日志</button>
   </nav>
 
@@ -187,6 +187,19 @@
   </section>
 
   <section id="panel-delivery" class="panel">
+    <div class="bar">
+      <span class="note">P2 · 合肥优质采 CA 授权递交对接（系统编排 + 授权人本地插 KEY 递交，CA 不云端托管）</span>
+    </div>
+    <div class="bar">
+      <button id="checkReadiness">① 检查当前项目递交门禁（7 项）</button>
+      <button id="createPacket">② 生成递交包</button>
+      <input id="packetConfirmCode" placeholder="逐项目二次确认凭据（如 CA-2026-001）">
+      <button id="confirmPacket">③ 二次确认</button>
+      <span class="note">门禁全绿 → 生成包(清单+指纹+指引) → 二次确认 → 本地插 KEY 递交 → 回执登记 → 复核归档</span>
+    </div>
+    <div id="readinessBox" class="list"></div>
+    <div id="submissionPacketsList" class="list"></div>
+    <div id="submissionReceiptsList" class="list"></div>
     <div class="bar">
       <span class="note">CA 台账</span>
       <input id="caPlatform" placeholder="平台（如 合肥优质采）" style="width:170px">
