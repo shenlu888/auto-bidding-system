@@ -45,12 +45,60 @@ const NAV_LABELS = {
   delivery: 'CA 递交与开标', audit: '审计日志',
 };
 
+// ---------- 侧栏分组折叠（默认只展开当前组，状态记忆） ----------
+const NAV_GROUP_KEY = 'abs.nav.groups';
+function navGroups() { return Array.from(document.querySelectorAll('#sideNav .nav-group')); }
+function saveNavGroups() {
+  try {
+    localStorage.setItem(NAV_GROUP_KEY, JSON.stringify(
+      navGroups().filter((g) => !g.classList.contains('collapsed')).map((g) => g.dataset.group)));
+  } catch (_) { /* 存储不可用时仅本次会话生效 */ }
+}
+function setGroupExpanded(grp, expanded, persist = true) {
+  grp.classList.toggle('collapsed', !expanded);
+  const title = grp.querySelector('.nav-group-title');
+  if (title) title.setAttribute('aria-expanded', String(expanded));
+  const arrow = grp.querySelector('.ng-arrow');
+  if (arrow) arrow.textContent = expanded ? '▾' : '▸';
+  if (persist) saveNavGroups();
+}
+function initNavGroups() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(NAV_GROUP_KEY) || 'null'); } catch (_) { saved = null; }
+  const activeBtn = document.querySelector('#sideNav button[data-nav].active');
+  const activeGrp = activeBtn ? activeBtn.closest('.nav-group') : null;
+  navGroups().forEach((g) => {
+    // 存储为空数组（用户收起过全部分组）时，当前所在组仍强制展开，保证高亮可见
+    const inSaved = Array.isArray(saved) ? saved.includes(g.dataset.group) : g.dataset.group === '工作台';
+    setGroupExpanded(g, inSaved || g === activeGrp, false);
+  });
+  markCurrentGroup();
+}
+function markCurrentGroup() {
+  const active = document.querySelector('#sideNav button[data-nav].active');
+  const cur = active ? active.closest('.nav-group') : null;
+  navGroups().forEach((g) => g.classList.toggle('current', g === cur));
+}
+
 function goTab(tab, focusId) {
   const btn = document.querySelector(`#sideNav button[data-nav="${tab}"]`);
   if (!btn) return;
-  document.querySelectorAll('#sideNav button').forEach((x) => x.classList.toggle('active', x === btn));
+  const grp = btn.closest('.nav-group');
+  if (grp) setGroupExpanded(grp, true);
+  document.querySelectorAll('#sideNav button[data-nav]').forEach((x) => x.classList.toggle('active', x === btn));
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + tab));
-  document.getElementById('crumb').textContent = NAV_LABELS[tab] || btn.textContent.trim();
+  markCurrentGroup();
+  // 从命令面板直达下方分组时，把当前项滚入侧栏可视区
+  const nav = document.getElementById('sideNav');
+  if (nav) setTimeout(() => {
+    const br = btn.getBoundingClientRect(), nr = nav.getBoundingClientRect();
+    if (br.bottom > nr.bottom) nav.scrollTop += br.bottom - nr.bottom + 12;
+    else if (br.top < nr.top) nav.scrollTop -= nr.top - br.top + 12;
+  }, 40);
+  const label = NAV_LABELS[tab] || btn.textContent.trim();
+  const groupName = grp ? grp.dataset.group : '';
+  document.getElementById('crumb').innerHTML =
+    (groupName ? `<span class="crumb-group">${esc(groupName)}</span>` : '') + esc(label);
   if (window.innerWidth <= 720) document.getElementById('app').classList.add('collapsed');
   if (focusId) setTimeout(() => {
     const el = document.getElementById(focusId);
@@ -368,12 +416,25 @@ document.getElementById('actor').addEventListener('change', (e) => {
   refreshAll();
 });
 
-document.getElementById('sideNav').addEventListener('click', (e) => {
-  const grp = e.target.closest('.nav-group-title');
-  if (grp) { grp.parentElement.classList.toggle('collapsed'); return; }
+const sideNav = document.getElementById('sideNav');
+sideNav.addEventListener('click', (e) => {
+  const title = e.target.closest('.nav-group-title');
+  if (title) {
+    const g = title.closest('.nav-group');
+    setGroupExpanded(g, g.classList.contains('collapsed'));
+    return;
+  }
   const b = e.target.closest('button[data-nav]');
   if (b) goTab(b.dataset.nav);
 });
+sideNav.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const title = e.target.closest('.nav-group-title');
+  if (!title) return;
+  e.preventDefault();
+  title.click();
+});
+initNavGroups();
 
 document.querySelector('main').addEventListener('click', (e) => {
   const el = e.target.closest('[data-go]');
@@ -1137,10 +1198,17 @@ document.getElementById('refreshMetrics').addEventListener('click', () =>
   const overlay = document.getElementById('cmdOverlay');
   const input = document.getElementById('cmdInput');
   const list = document.getElementById('cmdList');
+  // 面板命令直接标注所属分组，避免依赖侧栏全量铺开
+  const GROUP_OF = {};
+  navGroups().forEach((g) => g.querySelectorAll('button[data-nav]').forEach((b) => {
+    GROUP_OF[b.dataset.nav] = g.dataset.group;
+  }));
   const CMDS = [
     ...Object.entries(NAV_LABELS).map(([nav, label]) => ({
-      label, group: '面板', icon: '▸', nav,
+      label, group: GROUP_OF[nav] || '面板', icon: '▸', nav,
     })),
+    { label: '展开全部导航分组', group: '动作', icon: '▾', action: () => { navGroups().forEach((g) => setGroupExpanded(g, true, false)); saveNavGroups(); toast('已展开全部分组'); } },
+    { label: '收起全部导航分组', group: '动作', icon: '▸', action: () => { navGroups().forEach((g) => setGroupExpanded(g, false, false)); saveNavGroups(); toast('已收起全部分组'); } },
     { label: '刷新全部数据', group: '动作', icon: '↻', action: () => refreshAll() },
     { label: '切换科技深色 / 明亮模式', group: '动作', icon: '◐', action: () => themeBtn.click() },
     { label: '展开 / 收起常用待办', group: '动作', icon: '▾', action: () => todoToggle.click() },
@@ -1174,6 +1242,8 @@ document.getElementById('refreshMetrics').addEventListener('click', () =>
   });
   overlay.addEventListener('click', (e) => { if (e.target === overlay) closeCmd(); });
   document.getElementById('cmdBtn').addEventListener('click', openCmd);
+  const sideSearch = document.getElementById('sideSearchBtn');
+  if (sideSearch) sideSearch.addEventListener('click', openCmd);
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); overlay.hidden ? openCmd() : closeCmd(); return; }
     if (overlay.hidden) return;

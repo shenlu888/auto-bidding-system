@@ -20,53 +20,71 @@
       <select id="globalProject" title="全局项目选择，切换后所有模块同步联动"></select>
     </div>
 
+    <button class="side-search" id="sideSearchBtn" title="搜索并直达任意模块 (Ctrl+K)">
+      <span class="ss-icon">⌕</span><span>搜索模块</span><span class="ss-kbd">Ctrl K</span>
+    </button>
+
     <nav class="side-nav" id="sideNav">
-      <div class="nav-group">
-        <div class="nav-group-title">工作台</div>
-        <button data-nav="home" class="active"><span class="ni">◈</span>总览与待办</button>
-        <button data-nav="metrics" class="new"><span class="ni">▥</span>管理驾驶舱</button>
+      <div class="nav-group" data-group="工作台">
+        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="true" title="展开 / 收起分组"><span class="ng-name">工作台</span><span class="ng-count">2</span><span class="ng-arrow">▾</span></div>
+        <div class="nav-items">
+          <button data-nav="home" class="active"><span class="ni">◈</span>总览与待办</button>
+          <button data-nav="metrics" class="new"><span class="ni">▥</span>管理驾驶舱</button>
+        </div>
       </div>
 
-      <div class="nav-group">
-        <div class="nav-group-title">商机决策</div>
-        <button data-nav="harvest" class="new"><span class="ni">⛏</span>每日商机简报</button>
-        <button data-nav="radar"><span class="ni">◎</span>商机雷达</button>
-        <button data-nav="decision"><span class="ni">◧</span>决策依据</button>
+      <div class="nav-group" data-group="商机决策">
+        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">商机决策</span><span class="ng-count">3</span><span class="ng-arrow">▸</span></div>
+        <div class="nav-items">
+          <button data-nav="harvest" class="new"><span class="ni">⛏</span>每日商机简报</button>
+          <button data-nav="radar"><span class="ni">◎</span>商机雷达</button>
+          <button data-nav="decision"><span class="ni">◧</span>决策依据</button>
+        </div>
       </div>
 
-      <div class="nav-group">
-        <div class="nav-group-title">项目资料</div>
-        <button data-nav="projects"><span class="ni">▤</span>项目管理</button>
-        <button data-nav="files"><span class="ni">▥</span>文件中心</button>
-        <button data-nav="parse"><span class="ni">⟳</span>解析任务</button>
-        <button data-nav="elements"><span class="ni">☑</span>招标要素</button>
+      <div class="nav-group" data-group="项目资料">
+        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">项目资料</span><span class="ng-count">4</span><span class="ng-arrow">▸</span></div>
+        <div class="nav-items">
+          <button data-nav="projects"><span class="ni">▤</span>项目管理</button>
+          <button data-nav="files"><span class="ni">▥</span>文件中心</button>
+          <button data-nav="parse"><span class="ni">⟳</span>解析任务</button>
+          <button data-nav="elements"><span class="ni">☑</span>招标要素</button>
+        </div>
       </div>
 
-      <div class="nav-group">
-        <div class="nav-group-title">企业资产</div>
-        <button data-nav="company"><span class="ni">▦</span>公司资料库</button>
-        <button data-nav="knowledge"><span class="ni">▣</span>企业知识库</button>
+      <div class="nav-group" data-group="企业资产">
+        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">企业资产</span><span class="ng-count">2</span><span class="ng-arrow">▸</span></div>
+        <div class="nav-items">
+          <button data-nav="company"><span class="ni">▦</span>公司资料库</button>
+          <button data-nav="knowledge"><span class="ni">▣</span>企业知识库</button>
+        </div>
       </div>
 
-      <div class="nav-group">
-        <div class="nav-group-title">报价编制</div>
-        <button data-nav="estimate" class="new"><span class="ni">∑</span>报价测算器</button>
-        <button data-nav="quotes"><span class="ni">¥</span>报价中心</button>
-        <button data-nav="compile"><span class="ni">✎</span>智能编制</button>
+      <div class="nav-group" data-group="报价编制">
+        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">报价编制</span><span class="ng-count">3</span><span class="ng-arrow">▸</span></div>
+        <div class="nav-items">
+          <button data-nav="estimate" class="new"><span class="ni">∑</span>报价测算器</button>
+          <button data-nav="quotes"><span class="ni">¥</span>报价中心</button>
+          <button data-nav="compile"><span class="ni">✎</span>智能编制</button>
+        </div>
       </div>
 
-      <div class="nav-group">
-        <div class="nav-group-title">审批递交</div>
-        <button data-nav="approval"><span class="ni">✓</span>人工审批</button>
-        <button data-nav="response" class="new"><span class="ni">▤</span>参数响应与偏离</button>
-        <button data-nav="check" class="new"><span class="ni">⛨</span>导出前检查</button>
-        <button data-nav="assembly" class="new"><span class="ni">⬡</span>组装与导出</button>
-        <button data-nav="delivery" class="new"><span class="ni">➤</span>CA 递交与开标</button>
+      <div class="nav-group" data-group="审批递交">
+        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">审批递交</span><span class="ng-count">5</span><span class="ng-arrow">▸</span></div>
+        <div class="nav-items">
+          <button data-nav="approval"><span class="ni">✓</span>人工审批</button>
+          <button data-nav="response" class="new"><span class="ni">▤</span>参数响应与偏离</button>
+          <button data-nav="check" class="new"><span class="ni">⛨</span>导出前检查</button>
+          <button data-nav="assembly" class="new"><span class="ni">⬡</span>组装与导出</button>
+          <button data-nav="delivery" class="new"><span class="ni">➤</span>CA 递交与开标</button>
+        </div>
       </div>
 
-      <div class="nav-group">
-        <div class="nav-group-title">系统</div>
-        <button data-nav="audit"><span class="ni">≡</span>审计日志</button>
+      <div class="nav-group" data-group="系统">
+        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">系统</span><span class="ng-count">1</span><span class="ng-arrow">▸</span></div>
+        <div class="nav-items">
+          <button data-nav="audit"><span class="ni">≡</span>审计日志</button>
+        </div>
       </div>
     </nav>
 
@@ -77,7 +95,7 @@
   <div class="main-wrap">
     <header class="topbar">
       <button class="icon-btn" id="toggleSide" title="收起/展开侧栏">☰</button>
-      <div class="crumb" id="crumb">总览与待办</div>
+      <div class="crumb" id="crumb"><span class="crumb-group">工作台</span>总览与待办</div>
       <div class="who">
         <button id="cmdBtn" class="cmd-trigger" title="打开快捷命令面板 (Ctrl+K)"><span class="kbd">Ctrl</span>+<span class="kbd">K</span> 直达</button>
         <button id="themeBtn" class="ghost" title="切换科技深色 / 明亮模式">◐ 明亮</button>
