@@ -1,20 +1,20 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="tech">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>自动投标系统 · 模块式作业台</title>
+<title>自动投标系统 · 清新工作台</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div class="app" id="app">
   <!-- ========== 顶部指挥条 ========== -->
   <header class="topbar">
-    <div class="tb-brand"><div class="logo">标</div><div class="tb-title"><b>自动投标系统</b><small>模块式作业台 · Phase 5</small></div></div>
-    <button class="home-btn" id="toggleSide" title="返回模块桌面 (Esc)"><span>⌂</span>模块桌面</button>
-    <div class="crumb" id="crumb">模块桌面</div>
+    <div class="tb-brand"><div class="logo">标</div><div class="tb-title"><b>自动投标系统</b><small>AI Bidding Workspace</small></div></div>
+    <button class="home-btn" id="toggleSide" title="返回工作台 (Esc)">⌂ 工作台</button>
+    <div class="crumb" id="crumb">工作台</div>
     <div class="tb-tools">
-      <button class="cmd-trigger" id="sideSearchBtn" title="搜索并直达任意模块 (Ctrl+K)">⌕ 搜索模块</button>
+      <button class="cmd-trigger" id="sideSearchBtn" title="搜索并直达任意模块 (Ctrl+K)">⌕ 搜索</button>
       <button id="cmdBtn" class="cmd-trigger" title="打开快捷命令面板 (Ctrl+K)"><span class="kbd">Ctrl</span>+<span class="kbd">K</span></button>
       <label class="tb-label">项目<select id="globalProject" title="全局项目选择，切换后所有模块同步联动"></select></label>
       <label class="tb-label">身份
@@ -30,69 +30,70 @@
           <option value="usr_viewer|viewer">只读 (viewer)</option>
         </select>
       </label>
-      <button id="themeBtn" class="ghost" title="切换科技深色 / 明亮模式">◐ 明亮</button>
-      <button id="quickRefresh" class="ghost" title="刷新全部数据">↻ 刷新</button>
+      <button id="themeBtn" class="ghost" title="切换深色 / 浅色">◐ 深色</button>
+      <button id="quickRefresh" class="ghost" title="刷新全部数据">↻</button>
       <span class="org"><span class="pulse-dot"></span>org_demo</span>
     </div>
   </header>
 
   <div class="main-wrap">
     <main>
-      <!-- 模块内导航条：返回桌面 + 同组模块快速切换（由 JS 渲染） -->
+      <!-- 模块内导航条：返回工作台 + 同阶段模块切换（由 JS 渲染） -->
       <div class="module-bar" id="moduleBar" hidden></div>
 
-      <!-- ===== 模块按键启动台（默认首屏） ===== -->
+      <!-- ===== 清新工作台：分段索引 + 行式功能清单 ===== -->
       <section id="panel-home" class="panel active">
-        <div class="launch-hero">
-          <div class="hero-txt">
-            <span class="hero-tag">MODULE LAUNCHER</span>
-            <b id="greetText">先处理重要事项</b>
-            <small id="heroDate">按键式模块直达 · 全功能一屏可达</small>
+        <div class="greet-line">
+          <div class="greet-main">
+            <b id="greetText">今天先从重要事项开始</b>
+            <small id="heroDate">按工作流阶段浏览功能索引，或直接搜索直达</small>
           </div>
-          <div class="hero-actions">
-            <button class="ghost" id="todoToggle" title="折叠或展开待办列表">▾ 收起待办</button>
+          <div class="greet-actions">
+            <button class="ghost" id="todoToggle" title="折叠或展开待办">▾ 收起待办</button>
             <button class="ghost" id="homeRefresh" title="刷新工作台数据">↻ 刷新</button>
           </div>
         </div>
 
-        <!-- 定时展示：每日商机简报摘要（前端每 60 秒自动刷新） -->
-        <div id="homeBrief" class="home-brief">正在加载今日简报…</div>
+        <!-- 每日商机简报一行摘要（每 60 秒自动刷新） -->
+        <div id="homeBrief" class="brief-line">正在加载今日简报…</div>
 
-        <!-- 即时筛选：输入即过滤按键模块 -->
-        <div class="launch-search-wrap">
-          <span class="ls-icon">⌕</span>
-          <input id="launcherSearch" placeholder="输入模块名称、分组或用途，即时筛选按键模块…" autocomplete="off">
-          <span class="ls-count" id="launchCount">20 个模块</span>
-          <span class="ls-hint">↑↓ 选择 · Enter 打开 · Ctrl K 命令直达</span>
+        <!-- 即时搜索：输入即过滤功能索引 -->
+        <div class="search-line">
+          <span class="sl-icon">⌕</span>
+          <input id="launcherSearch" placeholder="搜索功能模块，或按 Ctrl K 打开命令面板…" autocomplete="off">
+          <span class="sl-count" id="launchCount">20 个模块</span>
+          <span class="sl-hint">↑↓ 选择 · Enter 打开</span>
         </div>
 
-        <div class="launch-section" id="favSection">
-          <div class="launch-sec-hd"><b><span class="sec-mark">★</span> 常用与最近</b><span class="hd-sub">默认高频模块 + 最近使用；点磁贴 ☆ 自定义收藏，Enter 直接打开</span></div>
+        <!-- 分段索引：按工作流阶段切换 -->
+        <div class="index-tabs" id="indexTabs"></div>
+
+        <div class="index-area">
+          <div class="index-head"><b>功能索引</b><span>按工作流阶段归类 · 点击任意行直接进入</span></div>
+          <div id="modGroups" class="index-groups"></div>
+        </div>
+
+        <div class="fav-line" id="favSection">
+          <div class="index-head"><b>常用与最近</b><span>点行尾 ☆ 收藏，打开过的模块自动置前</span></div>
           <div id="favBox" class="tile-grid"></div>
         </div>
 
-        <div id="modGroups" class="launch-groups"></div>
-
-        <div class="launch-section">
-          <div class="launch-sec-hd"><b><span class="sec-mark">▦</span> 关键指标</b><span class="hd-sub">点击指标直达对应模块</span></div>
+        <div class="section-line">
+          <div class="index-head"><b>关键指标</b><span>点击指标直达对应模块</span></div>
           <div class="kpis" id="kpis">加载中…</div>
         </div>
 
-        <div class="launch-section" id="todoSection">
-          <div class="launch-sec-hd"><b><span class="sec-mark">☑</span> 常用待办</b><span class="hd-sub">首屏默认展开，只显示需要处理的事项</span></div>
+        <div class="section-line" id="todoSection">
+          <div class="index-head"><b>待处理事项</b><span>首屏默认展开，只显示需要处理的事项</span></div>
           <div id="todoWrap" class="todo-wrap expanded"><div class="todo-grid" id="todoBox"></div></div>
         </div>
 
-        <div class="home-grid">
-          <div class="home-card">
-            <div class="home-card-hd"><b>常用操作</b><span class="hd-sub">高频任务快捷入口</span></div>
-            <div id="quickBox" class="quick-grid"></div>
-          </div>
-          <div class="home-card">
-            <div class="home-card-hd"><b>业务流程</b><span class="hd-sub">按工作顺序进入模块</span></div>
-            <div id="pipelineBox" class="pipeline"></div>
-          </div>
+        <div class="section-line">
+          <div class="index-head"><b>常用操作</b><span>高频任务快捷入口</span></div>
+          <div id="quickBox" class="quick-grid"></div>
         </div>
+
+        <div class="soft-hidden"><div id="pipelineBox" class="pipeline"></div></div>
       </section>
 
 <section id="panel-projects" class="panel">

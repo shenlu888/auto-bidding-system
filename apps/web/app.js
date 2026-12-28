@@ -36,7 +36,7 @@ function badge(status) {
   return `<span class="badge ${cls}">${esc(status)}</span>`;
 }
 
-// ---------- 模块按键启动台：配置、状态机与渲染 ----------
+// ---------- 清新工作台：按工作流阶段编排的功能索引 ----------
 const NAV_LABELS = {
   home: '总览与待办', metrics: '管理驾驶舱', harvest: '每日商机简报', radar: '商机雷达', decision: '决策依据', projects: '项目管理',
   files: '文件中心', parse: '解析任务', elements: '招标要素', company: '公司资料库',
@@ -45,38 +45,38 @@ const NAV_LABELS = {
   delivery: 'CA 递交与开标', audit: '审计日志',
 };
 
-// 每个模块即一个「按键」：图标、分组、说明、状态角标（取自 dashboard）
+// 索引按 6 个工作流阶段重编排；每行一个「索引项」，状态角标取自 dashboard。
 const MODULES = [
-  { nav: 'home', group: '工作台', icon: '◈', label: '总览与待办', desc: '待办 · 指标 · 流程入口', stat: () => 0 },
-  { nav: 'metrics', group: '工作台', icon: '▥', label: '管理驾驶舱', desc: '经营指标与风险报表', stat: (d) => d.overdue_tasks, badge: 'warn' },
-  { nav: 'harvest', group: '商机决策', icon: '⛏', label: '每日商机简报', desc: '按日采集 · 定时简报', stat: (d) => d.today_new_opportunities, badge: 'teal', hot: true },
-  { nav: 'radar', group: '商机决策', icon: '◎', label: '商机雷达', desc: '采集评分与分级', stat: (d) => d.opportunities_s, badge: 'violet' },
-  { nav: 'decision', group: '商机决策', icon: '◧', label: '决策依据', desc: '依据卡片与理由追溯', stat: () => 0 },
-  { nav: 'projects', group: '项目资料', icon: '▤', label: '项目管理', desc: '项目台账与新建', stat: (d) => d.projects },
-  { nav: 'files', group: '项目资料', icon: '▥', label: '文件中心', desc: '文件上传与分类', stat: (d) => d.files },
-  { nav: 'parse', group: '项目资料', icon: '⟳', label: '解析任务', desc: '解析进度与失败重试', stat: (d) => (d.parse_tasks?.failed || 0) + (d.parse_tasks?.pending || 0), badge: 'warn' },
-  { nav: 'elements', group: '项目资料', icon: '☑', label: '招标要素', desc: '要素提取与人工确认', stat: (d) => d.elements_pending, badge: 'warn' },
-  { nav: 'company', group: '企业资产', icon: '▦', label: '公司资料库', desc: '7 张公司资料表', stat: () => 0 },
-  { nav: 'knowledge', group: '企业资产', icon: '▣', label: '企业知识库', desc: '知识条目与引用', stat: () => 0 },
-  { nav: 'estimate', group: '报价编制', icon: '∑', label: '报价测算器', desc: '成本毛利与校验', stat: () => 0, hot: true },
-  { nav: 'quotes', group: '报价编制', icon: '¥', label: '报价中心', desc: '报价单与版本', stat: (d) => d.quotes },
-  { nav: 'compile', group: '报价编制', icon: '✎', label: '智能编制', desc: '章节草稿与严格引用', stat: () => 0 },
-  { nav: 'approval', group: '审批递交', icon: '✓', label: '人工审批', desc: '5 级审批流', stat: () => 0 },
-  { nav: 'response', group: '审批递交', icon: '▤', label: '参数响应与偏离', desc: '偏离建议与人工确认', stat: (d) => d.param_blocking, badge: 'alert' },
-  { nav: 'check', group: '审批递交', icon: '⛨', label: '导出前检查', desc: '12 维度检查门禁', stat: (d) => d.check_blocked, badge: 'alert' },
-  { nav: 'assembly', group: '审批递交', icon: '⬡', label: '组装与导出', desc: '目录树与门禁导出', stat: (d) => Math.max(0, (d.export_packages || 0) - (d.export_done || 0)), badge: 'violet' },
-  { nav: 'delivery', group: '审批递交', icon: '➤', label: 'CA 递交与开标', desc: '递交包 · 回执 · 唱标', stat: (d) => d.due_reminders, badge: 'warn' },
+  { nav: 'home', group: '今日', icon: '◈', label: '总览与待办', desc: '待办 · 指标 · 功能索引', stat: () => 0 },
+  { nav: 'harvest', group: '今日', icon: '⛏', label: '每日商机简报', desc: '按日采集 · 定时简报', stat: (d) => d.today_new_opportunities, badge: 'teal', hot: true },
+  { nav: 'metrics', group: '今日', icon: '▥', label: '管理驾驶舱', desc: '经营指标与风险报表', stat: (d) => d.overdue_tasks, badge: 'warn' },
+  { nav: 'radar', group: '发现', icon: '◎', label: '商机雷达', desc: '采集评分与分级', stat: (d) => d.opportunities_s, badge: 'violet' },
+  { nav: 'decision', group: '发现', icon: '◧', label: '决策依据', desc: '依据卡片与理由追溯', stat: () => 0 },
+  { nav: 'projects', group: '准备', icon: '▤', label: '项目管理', desc: '项目台账与新建', stat: (d) => d.projects },
+  { nav: 'files', group: '准备', icon: '▥', label: '文件中心', desc: '文件上传与分类', stat: (d) => d.files },
+  { nav: 'parse', group: '准备', icon: '⟳', label: '解析任务', desc: '解析进度与失败重试', stat: (d) => (d.parse_tasks?.failed || 0) + (d.parse_tasks?.pending || 0), badge: 'warn' },
+  { nav: 'elements', group: '准备', icon: '☑', label: '招标要素', desc: '要素提取与人工确认', stat: (d) => d.elements_pending, badge: 'warn' },
+  { nav: 'company', group: '准备', icon: '▦', label: '公司资料库', desc: '7 张公司资料表', stat: () => 0 },
+  { nav: 'knowledge', group: '准备', icon: '▣', label: '企业知识库', desc: '知识条目与引用', stat: () => 0 },
+  { nav: 'estimate', group: '编制', icon: '∑', label: '报价测算器', desc: '成本毛利与校验', stat: () => 0, hot: true },
+  { nav: 'quotes', group: '编制', icon: '¥', label: '报价中心', desc: '报价单与版本', stat: (d) => d.quotes },
+  { nav: 'compile', group: '编制', icon: '✎', label: '智能编制', desc: '章节草稿与严格引用', stat: () => 0 },
+  { nav: 'approval', group: '交付', icon: '✓', label: '人工审批', desc: '5 级审批流', stat: () => 0 },
+  { nav: 'response', group: '交付', icon: '▤', label: '参数响应与偏离', desc: '偏离建议与人工确认', stat: (d) => d.param_blocking, badge: 'alert' },
+  { nav: 'check', group: '交付', icon: '⛨', label: '导出前检查', desc: '12 维度检查门禁', stat: (d) => d.check_blocked, badge: 'alert' },
+  { nav: 'assembly', group: '交付', icon: '⬡', label: '组装与导出', desc: '目录树与门禁导出', stat: (d) => Math.max(0, (d.export_packages || 0) - (d.export_done || 0)), badge: 'violet' },
+  { nav: 'delivery', group: '交付', icon: '➤', label: 'CA 递交与开标', desc: '递交包 · 回执 · 唱标', stat: (d) => d.due_reminders, badge: 'warn' },
   { nav: 'audit', group: '系统', icon: '≡', label: '审计日志', desc: '全链路操作留痕', stat: () => 0 },
 ];
 const MOD_BY_NAV = Object.fromEntries(MODULES.map((m) => [m.nav, m]));
 const GROUPS = [...new Set(MODULES.map((m) => m.group))];
 const FAV_KEY = 'abs.launcher.favs';
 const RECENT_KEY = 'abs.launcher.recent';
-// 首次使用默认推荐 4 个高频模块，用户点 ☆ 自定义后以本地存储为准
 const DEFAULT_FAVS = ['harvest', 'elements', 'estimate', 'check'];
 let currentTab = 'home';
 let lastDashboard = null;
 let kbIdx = -1;
+let activeGroup = '全部';
 
 function getFavs() {
   try {
@@ -98,6 +98,23 @@ function toggleFav(nav) {
   toast(i >= 0 ? '已取消收藏' : '已收藏到常用与最近');
 }
 
+// 分段索引：全部 + 6 个工作流阶段
+function renderIndexTabs() {
+  const box = document.getElementById('indexTabs');
+  const tabs = [{ key: '全部', n: MODULES.length }]
+    .concat(GROUPS.map((g) => ({ key: g, n: MODULES.filter((m) => m.group === g).length })));
+  box.innerHTML = tabs.map((t) =>
+    `<button class="itab${activeGroup === t.key ? ' on' : ''}" data-group="${esc(t.key)}" ` +
+    `aria-pressed="${activeGroup === t.key}">${esc(t.key)}<span class="it-n">${t.n}</span></button>`).join('');
+}
+document.getElementById('indexTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.itab');
+  if (!btn) return;
+  activeGroup = btn.dataset.group;
+  filterLauncher(document.getElementById('launcherSearch').value || '');
+});
+
+// 行式索引项：轻量、可读、带状态角标与收藏
 function tileHtml(m, d) {
   const on = getFavs().includes(m.nav);
   const n = d ? Number(m.stat(d) || 0) : 0;
@@ -107,16 +124,18 @@ function tileHtml(m, d) {
     `<span class="tile-ico">${m.icon}</span>` +
     `<span class="tile-body"><b class="tile-label">${esc(m.label)}</b><small class="tile-desc">${esc(m.desc)}</small></span>` +
     (n > 0 ? `<span class="tile-badge ${m.badge || ''}">${n}</span>` : '') +
-    `<button class="tile-fav${on ? ' on' : ''}" data-fav="${m.nav}" title="${on ? '取消收藏' : '收藏到常用'}">${on ? '★' : '☆'}</button></div>`;
+    `<button class="tile-fav${on ? ' on' : ''}" data-fav="${m.nav}" title="${on ? '取消收藏' : '收藏到常用'}">${on ? '★' : '☆'}</button>` +
+    `<span class="tile-arrow" aria-hidden="true">›</span></div>`;
 }
 
 function filterLauncher(q) {
   const key = String(q || '').trim().toLowerCase();
   let shown = 0;
   document.querySelectorAll('#modGroups .lgroup').forEach((g) => {
+    const groupOk = activeGroup === '全部' || g.dataset.group === activeGroup;
     let n = 0;
     g.querySelectorAll('.tile').forEach((t) => {
-      const ok = !key || (t.dataset.search || '').includes(key);
+      const ok = groupOk && (!key || (t.dataset.search || '').includes(key));
       t.hidden = !ok; if (ok) n++;
     });
     g.hidden = n === 0; shown += n;
@@ -127,9 +146,11 @@ function filterLauncher(q) {
     t.hidden = !ok; if (ok) favShown++;
   });
   document.getElementById('favSection').hidden = !!(key && favShown === 0);
-  document.getElementById('launchCount').textContent = key ? `${shown} 个匹配模块` : `${MODULES.length} 个模块`;
+  document.getElementById('launchCount').textContent =
+    (key || activeGroup !== '全部') ? `${shown} 个模块` : `${MODULES.length} 个模块`;
   kbIdx = -1;
   document.querySelectorAll('.tile.kb-sel').forEach((t) => t.classList.remove('kb-sel'));
+  renderIndexTabs();
 }
 
 function renderLauncher(d) {
@@ -138,13 +159,14 @@ function renderLauncher(d) {
   const picks = [...new Set([...getFavs(), ...getRecent()])].filter((n) => MOD_BY_NAV[n]).slice(0, 8);
   document.getElementById('favBox').innerHTML = picks.length
     ? picks.map((n) => tileHtml(MOD_BY_NAV[n], dd)).join('')
-    : '<div class="tile-empty">点任意磁贴右下角 ☆ 收藏，或打开一次模块即自动进入「最近使用」</div>';
+    : '<div class="tile-empty">点任意索引项行尾 ☆ 收藏，或打开一次模块即自动进入「最近使用」</div>';
   document.getElementById('modGroups').innerHTML = GROUPS.map((g) => {
     const ms = MODULES.filter((m) => m.group === g);
-    return `<div class="lgroup" data-group="${esc(g)}"><div class="lgroup-hd"><span class="lg-dot"></span>` +
-      `<b>${esc(g)}</b><span class="lg-count">${ms.length} 个模块</span><span class="lg-line"></span></div>` +
+    return `<div class="lgroup" data-group="${esc(g)}"><div class="igroup-hd"><span>${esc(g)}</span>` +
+      `<span class="ig-line"></span><span class="ig-count">${ms.length}</span></div>` +
       `<div class="tile-grid">${ms.map((m) => tileHtml(m, dd)).join('')}</div></div>`;
   }).join('');
+  renderIndexTabs();
   filterLauncher(document.getElementById('launcherSearch').value || '');
 }
 
@@ -153,9 +175,9 @@ function renderModuleBar(tab) {
   if (tab === 'home' || !MOD_BY_NAV[tab]) { bar.hidden = true; bar.innerHTML = ''; return; }
   const m = MOD_BY_NAV[tab];
   const sibs = MODULES.filter((x) => x.group === m.group);
-  bar.innerHTML = '<button class="mb-back" data-go="home">⌂ 模块桌面</button><span class="mb-sep">/</span>' +
-    `<span class="mb-cur">${m.icon} ${esc(m.label)}</span><span class="mb-hint">同组快速切换</span>` +
-    sibs.map((x) => `<button class="mb-chip${x.nav === tab ? ' on' : ''}" data-go="${x.nav}">${x.icon} ${esc(x.label)}</button>`).join('');
+  bar.innerHTML = '<button class="mb-back" data-go="home">⌂ 工作台</button><span class="mb-sep">/</span>' +
+    `<span class="mb-cur">${esc(m.label)}</span><span class="mb-hint">同阶段</span>` +
+    sibs.map((x) => `<button class="mb-chip${x.nav === tab ? ' on' : ''}" data-go="${x.nav}">${esc(x.label)}</button>`).join('');
   bar.hidden = false;
 }
 
@@ -164,7 +186,7 @@ function goTab(tab, focusId) {
   currentTab = tab;
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + tab));
   const m = MOD_BY_NAV[tab];
-  document.getElementById('crumb').innerHTML = tab === 'home' ? '模块桌面'
+  document.getElementById('crumb').innerHTML = tab === 'home' ? '工作台'
     : `<span class="crumb-group">${esc(m.group)}</span>${esc(m.label)}`;
   document.getElementById('toggleSide').classList.toggle('active', tab === 'home');
   document.querySelectorAll('.tile').forEach((t) => t.classList.toggle('current', t.dataset.nav === tab));
@@ -203,11 +225,9 @@ function renderHome(d) {
   const kpis = [
     ['项目总数', d.projects, 'projects'],
     ['待确认要素', d.elements_pending, 'elements', d.elements_pending ? 'warn' : ''],
-    ['文件总数', d.files, 'files'],
     ['今日新商机', d.today_new_opportunities, 'harvest', d.today_new_opportunities ? 'teal' : ''],
     ['阻断与检查风险', Number(d.param_blocking || 0) + Number(d.check_blocked || 0), 'check',
       d.param_blocking || d.check_blocked ? 'alert' : ''],
-    ['近期到期开标', d.due_reminders, 'delivery', d.due_reminders ? 'warn' : ''],
   ];
   document.getElementById('kpis').innerHTML = kpis.map(([l, n, go, cls]) =>
     `<div class="kpi ${cls || ''}" data-go="${go}" role="button" tabindex="0" aria-label="${l} ${n}，进入${NAV_LABELS[go] || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
@@ -237,7 +257,6 @@ function renderHome(d) {
     ['◎', '采集商机评分', 'radar', 'oppTitle'],
     ['∑', '商务报价测算', 'estimate', 'estName'],
     ['✎', '生成章节草稿', 'compile', 'chapterTitle'],
-    ['⛨', '执行导出前检查', 'check'],
   ];
   document.getElementById('quickBox').innerHTML = quicks.map(([qi, label, go, focus, act]) =>
     `<button class="quick-btn" data-go="${go}" ${focus ? `data-focus="${focus}"` : ''} ${act ? `data-act="${act}"` : ''}><span class="qi">${qi}</span>${label}</button>`).join('');
@@ -254,9 +273,9 @@ function renderHome(d) {
   lastDashboard = d;
   renderLauncher(d);
   const h = new Date().getHours();
-  document.getElementById('greetText').textContent = (h < 12 ? '上午好，' : h < 18 ? '下午好，' : '晚上好，') + '先处理重要事项';
+  document.getElementById('greetText').textContent = (h < 12 ? '上午好，' : h < 18 ? '下午好，' : '晚上好，') + '先从重要事项开始';
   document.getElementById('heroDate').textContent = new Date().toLocaleDateString('zh-CN',
-    { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }) + ' · 按键式模块直达，全功能一屏可达';
+    { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }) + ' · 按工作流阶段浏览功能索引，或直接搜索直达';
 }
 
 async function loadDashboard() {
@@ -1269,15 +1288,16 @@ document.getElementById('refreshMetrics').addEventListener('click', () =>
   document.getElementById('homeRefresh').addEventListener('click', () =>
     loadDashboard().then(() => toast('待办与指标已刷新')).catch((e) => toast(e.message, true)));
 
-  // 主题切换：默认科技深色，支持明亮模式
+  // 主题切换：默认清新浅色，深色为备选
   const themeBtn = document.getElementById('themeBtn');
+  const normTheme = (t) => (t === 'tech' ? 'dark' : t === 'dark' ? 'dark' : 'light');
   const applyTheme = (t) => {
     document.documentElement.dataset.theme = t;
-    themeBtn.textContent = t === 'tech' ? '◐ 明亮' : '◐ 科技';
+    themeBtn.textContent = t === 'dark' ? '◐ 浅色' : '◐ 深色';
   };
-  applyTheme(localStorage.getItem('abs.theme') === 'light' ? 'light' : 'tech');
+  applyTheme(normTheme(localStorage.getItem('abs.theme')));
   themeBtn.addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'tech' ? 'light' : 'tech';
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     applyTheme(next);
     localStorage.setItem('abs.theme', next);
   });
@@ -1286,13 +1306,13 @@ document.getElementById('refreshMetrics').addEventListener('click', () =>
   const overlay = document.getElementById('cmdOverlay');
   const input = document.getElementById('cmdInput');
   const list = document.getElementById('cmdList');
-  // 面板命令即模块按键，直接标注所属分组
+  // 面板命令即功能索引项，直接标注所属阶段
   const CMDS = [
     ...MODULES.map((m) => ({ label: m.label, group: m.group, icon: m.icon, nav: m.nav })),
-    { label: '返回模块桌面', group: '动作', icon: '⌂', action: () => goTab('home') },
+    { label: '返回工作台', group: '动作', icon: '⌂', action: () => goTab('home') },
     { label: '收藏 / 取消收藏当前模块', group: '动作', icon: '★', action: () => toggleFav(currentTab === 'home' ? 'metrics' : currentTab) },
     { label: '刷新全部数据', group: '动作', icon: '↻', action: () => refreshAll() },
-    { label: '切换科技深色 / 明亮模式', group: '动作', icon: '◐', action: () => themeBtn.click() },
+    { label: '切换深色 / 浅色模式', group: '动作', icon: '◐', action: () => themeBtn.click() },
     { label: '展开 / 收起常用待办', group: '动作', icon: '▾', action: () => todoToggle.click() },
   ];
   let filtered = CMDS, sel = 0;
@@ -1404,5 +1424,6 @@ document.getElementById('feasibilityBox').addEventListener('click', async (e) =>
 // 定时展示：每 60 秒自动刷新首屏简报摘要与简报面板（不打扰其它面板）
 setInterval(() => { loadHarvest().catch(() => {}); }, 60000);
 
+renderIndexTabs();
 renderLauncher(null);
 refreshAll();
