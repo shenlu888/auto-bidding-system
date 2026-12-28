@@ -3,125 +3,52 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>自动投标系统 · 智能投标作业指挥台</title>
+<title>自动投标系统 · 模块式作业台</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div class="app" id="app">
-  <!-- ========== 左侧侧栏导航 ========== -->
-  <aside class="sidebar" id="sidebar">
-    <div class="side-brand">
-      <div class="logo">标</div>
-      <div class="side-title"><b>自动投标系统</b><small>智能投标作业指挥台 · Phase 5</small></div>
+  <!-- ========== 顶部指挥条 ========== -->
+  <header class="topbar">
+    <div class="tb-brand"><div class="logo">标</div><div class="tb-title"><b>自动投标系统</b><small>模块式作业台 · Phase 5</small></div></div>
+    <button class="home-btn" id="toggleSide" title="返回模块桌面 (Esc)"><span>⌂</span>模块桌面</button>
+    <div class="crumb" id="crumb">模块桌面</div>
+    <div class="tb-tools">
+      <button class="cmd-trigger" id="sideSearchBtn" title="搜索并直达任意模块 (Ctrl+K)">⌕ 搜索模块</button>
+      <button id="cmdBtn" class="cmd-trigger" title="打开快捷命令面板 (Ctrl+K)"><span class="kbd">Ctrl</span>+<span class="kbd">K</span></button>
+      <label class="tb-label">项目<select id="globalProject" title="全局项目选择，切换后所有模块同步联动"></select></label>
+      <label class="tb-label">身份
+        <select id="actor">
+          <option value="admin|admin">管理员 (admin)</option>
+          <option value="usr_manager|bid_manager">投标经理 (bid_manager)</option>
+          <option value="usr_analyst|analyst">解析专员 (analyst)</option>
+          <option value="usr_quote|quote_lead">报价负责人 (quote_lead)</option>
+          <option value="usr_commercial|commercial_lead">商务负责人 (commercial_lead)</option>
+          <option value="usr_tech|tech_lead">技术负责人 (tech_lead)</option>
+          <option value="usr_reviewer|reviewer">复核人员 (reviewer)</option>
+          <option value="usr_mgmt|management">管理层 (management)</option>
+          <option value="usr_viewer|viewer">只读 (viewer)</option>
+        </select>
+      </label>
+      <button id="themeBtn" class="ghost" title="切换科技深色 / 明亮模式">◐ 明亮</button>
+      <button id="quickRefresh" class="ghost" title="刷新全部数据">↻ 刷新</button>
+      <span class="org"><span class="pulse-dot"></span>org_demo</span>
     </div>
+  </header>
 
-    <div class="side-project">
-      <div class="side-project-hd"><span>当前项目</span><span class="proj-tip">全局联动</span></div>
-      <select id="globalProject" title="全局项目选择，切换后所有模块同步联动"></select>
-    </div>
-
-    <button class="side-search" id="sideSearchBtn" title="搜索并直达任意模块 (Ctrl+K)">
-      <span class="ss-icon">⌕</span><span>搜索模块</span><span class="ss-kbd">Ctrl K</span>
-    </button>
-
-    <nav class="side-nav" id="sideNav">
-      <div class="nav-group" data-group="工作台">
-        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="true" title="展开 / 收起分组"><span class="ng-name">工作台</span><span class="ng-count">2</span><span class="ng-arrow">▾</span></div>
-        <div class="nav-items">
-          <button data-nav="home" class="active"><span class="ni">◈</span>总览与待办</button>
-          <button data-nav="metrics" class="new"><span class="ni">▥</span>管理驾驶舱</button>
-        </div>
-      </div>
-
-      <div class="nav-group" data-group="商机决策">
-        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">商机决策</span><span class="ng-count">3</span><span class="ng-arrow">▸</span></div>
-        <div class="nav-items">
-          <button data-nav="harvest" class="new"><span class="ni">⛏</span>每日商机简报</button>
-          <button data-nav="radar"><span class="ni">◎</span>商机雷达</button>
-          <button data-nav="decision"><span class="ni">◧</span>决策依据</button>
-        </div>
-      </div>
-
-      <div class="nav-group" data-group="项目资料">
-        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">项目资料</span><span class="ng-count">4</span><span class="ng-arrow">▸</span></div>
-        <div class="nav-items">
-          <button data-nav="projects"><span class="ni">▤</span>项目管理</button>
-          <button data-nav="files"><span class="ni">▥</span>文件中心</button>
-          <button data-nav="parse"><span class="ni">⟳</span>解析任务</button>
-          <button data-nav="elements"><span class="ni">☑</span>招标要素</button>
-        </div>
-      </div>
-
-      <div class="nav-group" data-group="企业资产">
-        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">企业资产</span><span class="ng-count">2</span><span class="ng-arrow">▸</span></div>
-        <div class="nav-items">
-          <button data-nav="company"><span class="ni">▦</span>公司资料库</button>
-          <button data-nav="knowledge"><span class="ni">▣</span>企业知识库</button>
-        </div>
-      </div>
-
-      <div class="nav-group" data-group="报价编制">
-        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">报价编制</span><span class="ng-count">3</span><span class="ng-arrow">▸</span></div>
-        <div class="nav-items">
-          <button data-nav="estimate" class="new"><span class="ni">∑</span>报价测算器</button>
-          <button data-nav="quotes"><span class="ni">¥</span>报价中心</button>
-          <button data-nav="compile"><span class="ni">✎</span>智能编制</button>
-        </div>
-      </div>
-
-      <div class="nav-group" data-group="审批递交">
-        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">审批递交</span><span class="ng-count">5</span><span class="ng-arrow">▸</span></div>
-        <div class="nav-items">
-          <button data-nav="approval"><span class="ni">✓</span>人工审批</button>
-          <button data-nav="response" class="new"><span class="ni">▤</span>参数响应与偏离</button>
-          <button data-nav="check" class="new"><span class="ni">⛨</span>导出前检查</button>
-          <button data-nav="assembly" class="new"><span class="ni">⬡</span>组装与导出</button>
-          <button data-nav="delivery" class="new"><span class="ni">➤</span>CA 递交与开标</button>
-        </div>
-      </div>
-
-      <div class="nav-group" data-group="系统">
-        <div class="nav-group-title" role="button" tabindex="0" aria-expanded="false" title="展开 / 收起分组"><span class="ng-name">系统</span><span class="ng-count">1</span><span class="ng-arrow">▸</span></div>
-        <div class="nav-items">
-          <button data-nav="audit"><span class="ni">≡</span>审计日志</button>
-        </div>
-      </div>
-    </nav>
-
-    <div class="side-foot"><span class="pulse-dot"></span>合规红线 · CA 介质不云端托管</div>
-  </aside>
-
-  <!-- ========== 右侧主区 ========== -->
   <div class="main-wrap">
-    <header class="topbar">
-      <button class="icon-btn" id="toggleSide" title="收起/展开侧栏">☰</button>
-      <div class="crumb" id="crumb"><span class="crumb-group">工作台</span>总览与待办</div>
-      <div class="who">
-        <button id="cmdBtn" class="cmd-trigger" title="打开快捷命令面板 (Ctrl+K)"><span class="kbd">Ctrl</span>+<span class="kbd">K</span> 直达</button>
-        <button id="themeBtn" class="ghost" title="切换科技深色 / 明亮模式">◐ 明亮</button>
-        <button id="quickRefresh" class="ghost" title="刷新全部数据">↻ 刷新</button>
-        <label>身份
-          <select id="actor">
-            <option value="admin|admin">管理员 (admin)</option>
-            <option value="usr_manager|bid_manager">投标经理 (bid_manager)</option>
-            <option value="usr_analyst|analyst">解析专员 (analyst)</option>
-            <option value="usr_quote|quote_lead">报价负责人 (quote_lead)</option>
-            <option value="usr_commercial|commercial_lead">商务负责人 (commercial_lead)</option>
-            <option value="usr_tech|tech_lead">技术负责人 (tech_lead)</option>
-            <option value="usr_reviewer|reviewer">复核人员 (reviewer)</option>
-            <option value="usr_mgmt|management">管理层 (management)</option>
-            <option value="usr_viewer|viewer">只读 (viewer)</option>
-          </select>
-        </label>
-        <span class="org"><span class="pulse-dot"></span>org_demo</span>
-      </div>
-    </header>
-
     <main>
-      <!-- ===== 工作台总览 ===== -->
+      <!-- 模块内导航条：返回桌面 + 同组模块快速切换（由 JS 渲染） -->
+      <div class="module-bar" id="moduleBar" hidden></div>
+
+      <!-- ===== 模块按键启动台（默认首屏） ===== -->
       <section id="panel-home" class="panel active">
-        <div class="hero-strip">
-          <div class="hero-txt"><span class="hero-tag">今日工作台</span><b>先处理重要事项</b><small>阻断、待确认与临期任务优先显示</small></div>
+        <div class="launch-hero">
+          <div class="hero-txt">
+            <span class="hero-tag">MODULE LAUNCHER</span>
+            <b id="greetText">先处理重要事项</b>
+            <small id="heroDate">按键式模块直达 · 全功能一屏可达</small>
+          </div>
           <div class="hero-actions">
             <button class="ghost" id="todoToggle" title="折叠或展开待办列表">▾ 收起待办</button>
             <button class="ghost" id="homeRefresh" title="刷新工作台数据">↻ 刷新</button>
@@ -131,11 +58,30 @@
         <!-- 定时展示：每日商机简报摘要（前端每 60 秒自动刷新） -->
         <div id="homeBrief" class="home-brief">正在加载今日简报…</div>
 
-        <div id="todoWrap" class="todo-wrap expanded">
-          <div class="todo-grid" id="todoBox"></div>
+        <!-- 即时筛选：输入即过滤按键模块 -->
+        <div class="launch-search-wrap">
+          <span class="ls-icon">⌕</span>
+          <input id="launcherSearch" placeholder="输入模块名称、分组或用途，即时筛选按键模块…" autocomplete="off">
+          <span class="ls-count" id="launchCount">20 个模块</span>
+          <span class="ls-hint">↑↓ 选择 · Enter 打开 · Ctrl K 命令直达</span>
         </div>
 
-        <div class="kpis" id="kpis">加载中…</div>
+        <div class="launch-section" id="favSection">
+          <div class="launch-sec-hd"><b><span class="sec-mark">★</span> 常用与最近</b><span class="hd-sub">默认高频模块 + 最近使用；点磁贴 ☆ 自定义收藏，Enter 直接打开</span></div>
+          <div id="favBox" class="tile-grid"></div>
+        </div>
+
+        <div id="modGroups" class="launch-groups"></div>
+
+        <div class="launch-section">
+          <div class="launch-sec-hd"><b><span class="sec-mark">▦</span> 关键指标</b><span class="hd-sub">点击指标直达对应模块</span></div>
+          <div class="kpis" id="kpis">加载中…</div>
+        </div>
+
+        <div class="launch-section" id="todoSection">
+          <div class="launch-sec-hd"><b><span class="sec-mark">☑</span> 常用待办</b><span class="hd-sub">首屏默认展开，只显示需要处理的事项</span></div>
+          <div id="todoWrap" class="todo-wrap expanded"><div class="todo-grid" id="todoBox"></div></div>
+        </div>
 
         <div class="home-grid">
           <div class="home-card">
@@ -149,7 +95,7 @@
         </div>
       </section>
 
-      <section id="panel-projects" class="panel">
+<section id="panel-projects" class="panel">
         <div class="bar"><input id="newProjectName" placeholder="项目名称"><button id="addProject">新建项目</button></div>
         <div id="projectsList" class="list"></div>
       </section>
@@ -443,7 +389,7 @@
         <div class="bar"><button id="refreshAudit">刷新审计日志</button></div>
         <div id="auditList" class="list"></div>
       </section>
-    </main>
+        </main>
   </div>
 </div>
 
