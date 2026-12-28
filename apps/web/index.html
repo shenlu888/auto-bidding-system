@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="tb-brand"><div class="logo">标</div><div class="tb-title"><b>自动投标系统</b><small>AI Bidding Workspace</small></div></div>
     <button class="home-btn" id="toggleSide" title="返回工作台 (Esc)">⌂ 工作台</button>
-    <div class="crumb" id="crumb">工作台</div>
+    <div class="crumb" id="crumb">智能投标工作台</div>
     <div class="tb-tools">
       <button class="cmd-trigger" id="sideSearchBtn" title="搜索并直达任意模块 (Ctrl+K)">⌕ 搜索</button>
       <button id="cmdBtn" class="cmd-trigger" title="打开快捷命令面板 (Ctrl+K)"><span class="kbd">Ctrl</span>+<span class="kbd">K</span></button>
@@ -41,59 +41,70 @@
       <!-- 模块内导航条：返回工作台 + 同阶段模块切换（由 JS 渲染） -->
       <div class="module-bar" id="moduleBar" hidden></div>
 
-      <!-- ===== 清新工作台：分段索引 + 行式功能清单 ===== -->
+      <!-- ===== BOSS 风格清新工作台：薄荷青 Hero + 右侧直达卡 + 阶段分段索引 ===== -->
       <section id="panel-home" class="panel active">
-        <div class="greet-line">
-          <div class="greet-main">
-            <b id="greetText">今天先从重要事项开始</b>
-            <small id="heroDate">按工作流阶段浏览功能索引，或直接搜索直达</small>
+        <div class="hero">
+          <div class="hero-inner">
+            <div class="hero-copy">
+              <span class="hero-eyebrow" id="greetText">下午好，欢迎回来</span>
+              <h1 class="hero-title">海量优质标讯 <em>智能投标</em></h1>
+              <p class="hero-sub">从商机发现、参与甄选、报价测算到标书编制与 CA 递交，全流程一条线完成。</p>
+              <div class="hero-date" id="heroDate">按工作流阶段浏览功能索引，或直接搜索直达</div>
+              <div class="kpis" id="kpis">加载中…</div>
+            </div>
+
+            <aside class="hero-card">
+              <div class="hero-card-hd">
+                <span class="hc-logo">◈</span>
+                <div class="hc-title"><b>快速直达工作台</b><small>搜索功能 · 常用操作 · 一键进入</small></div>
+                <span class="sl-count" id="launchCount">20 个模块</span>
+              </div>
+              <div class="search-line">
+                <span class="sl-icon">⌕</span>
+                <input id="launcherSearch" placeholder="搜索功能模块…" autocomplete="off">
+                <span class="sl-hint">↑↓ 选择 · Enter 打开</span>
+              </div>
+              <div class="hero-card-label">常用操作</div>
+              <div id="quickBox" class="quick-grid"></div>
+              <div class="hero-card-foot">
+                <button class="ghost" id="homeRefresh" title="刷新工作台数据">↻ 刷新数据</button>
+                <span class="kbd-tip"><span class="kbd">Ctrl</span>+<span class="kbd">K</span> 命令面板</span>
+              </div>
+            </aside>
           </div>
-          <div class="greet-actions">
-            <button class="ghost" id="todoToggle" title="折叠或展开待办">▾ 收起待办</button>
-            <button class="ghost" id="homeRefresh" title="刷新工作台数据">↻ 刷新</button>
+        </div>
+
+        <div class="home-body">
+          <!-- 每日商机简报一行摘要（每 60 秒自动刷新） -->
+          <div id="homeBrief" class="brief-line">正在加载今日简报…</div>
+
+          <!-- 探索：左侧阶段索引 + 右侧功能索引 -->
+          <div class="explore">
+            <aside class="explore-side">
+              <div class="explore-side-hd"><b>工作流阶段</b><span>WORKFLOW</span></div>
+              <div class="index-tabs" id="indexTabs"></div>
+              <div class="explore-tip">点击阶段筛选右侧功能<br>方向键 + Enter 直接打开</div>
+            </aside>
+            <div class="index-area">
+              <div class="index-head"><b>功能索引</b><span>按工作流阶段归类 · 点击任意行直接进入</span></div>
+              <div id="modGroups" class="index-groups"></div>
+            </div>
           </div>
+
+          <div class="fav-line" id="favSection">
+            <div class="index-head"><b>常用与最近</b><span>点行尾 ☆ 收藏，打开过的模块自动置前</span></div>
+            <div id="favBox" class="tile-grid"></div>
+          </div>
+
+          <div class="section-line" id="todoSection">
+            <div class="index-head"><b>待处理事项</b><span>首屏默认展开，只显示需要处理的事项</span>
+              <button class="ghost head-toggle" id="todoToggle" title="折叠或展开待办">▾ 收起待办</button>
+            </div>
+            <div id="todoWrap" class="todo-wrap expanded"><div class="todo-grid" id="todoBox"></div></div>
+          </div>
+
+          <div class="soft-hidden"><div id="pipelineBox" class="pipeline"></div></div>
         </div>
-
-        <!-- 每日商机简报一行摘要（每 60 秒自动刷新） -->
-        <div id="homeBrief" class="brief-line">正在加载今日简报…</div>
-
-        <!-- 即时搜索：输入即过滤功能索引 -->
-        <div class="search-line">
-          <span class="sl-icon">⌕</span>
-          <input id="launcherSearch" placeholder="搜索功能模块，或按 Ctrl K 打开命令面板…" autocomplete="off">
-          <span class="sl-count" id="launchCount">20 个模块</span>
-          <span class="sl-hint">↑↓ 选择 · Enter 打开</span>
-        </div>
-
-        <!-- 分段索引：按工作流阶段切换 -->
-        <div class="index-tabs" id="indexTabs"></div>
-
-        <div class="index-area">
-          <div class="index-head"><b>功能索引</b><span>按工作流阶段归类 · 点击任意行直接进入</span></div>
-          <div id="modGroups" class="index-groups"></div>
-        </div>
-
-        <div class="fav-line" id="favSection">
-          <div class="index-head"><b>常用与最近</b><span>点行尾 ☆ 收藏，打开过的模块自动置前</span></div>
-          <div id="favBox" class="tile-grid"></div>
-        </div>
-
-        <div class="section-line">
-          <div class="index-head"><b>关键指标</b><span>点击指标直达对应模块</span></div>
-          <div class="kpis" id="kpis">加载中…</div>
-        </div>
-
-        <div class="section-line" id="todoSection">
-          <div class="index-head"><b>待处理事项</b><span>首屏默认展开，只显示需要处理的事项</span></div>
-          <div id="todoWrap" class="todo-wrap expanded"><div class="todo-grid" id="todoBox"></div></div>
-        </div>
-
-        <div class="section-line">
-          <div class="index-head"><b>常用操作</b><span>高频任务快捷入口</span></div>
-          <div id="quickBox" class="quick-grid"></div>
-        </div>
-
-        <div class="soft-hidden"><div id="pipelineBox" class="pipeline"></div></div>
       </section>
 
 <section id="panel-projects" class="panel">

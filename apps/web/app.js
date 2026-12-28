@@ -186,7 +186,7 @@ function goTab(tab, focusId) {
   currentTab = tab;
   document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + tab));
   const m = MOD_BY_NAV[tab];
-  document.getElementById('crumb').innerHTML = tab === 'home' ? '工作台'
+  document.getElementById('crumb').innerHTML = tab === 'home' ? '智能投标工作台'
     : `<span class="crumb-group">${esc(m.group)}</span>${esc(m.label)}`;
   document.getElementById('toggleSide').classList.toggle('active', tab === 'home');
   document.querySelectorAll('.tile').forEach((t) => t.classList.toggle('current', t.dataset.nav === tab));
@@ -273,9 +273,9 @@ function renderHome(d) {
   lastDashboard = d;
   renderLauncher(d);
   const h = new Date().getHours();
-  document.getElementById('greetText').textContent = (h < 12 ? '上午好，' : h < 18 ? '下午好，' : '晚上好，') + '先从重要事项开始';
+  document.getElementById('greetText').textContent = (h < 12 ? '上午好，' : h < 18 ? '下午好，' : '晚上好，') + '欢迎回来';
   document.getElementById('heroDate').textContent = new Date().toLocaleDateString('zh-CN',
-    { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }) + ' · 按工作流阶段浏览功能索引，或直接搜索直达';
+    { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }) + ' · 今日工作台已就绪';
 }
 
 async function loadDashboard() {
