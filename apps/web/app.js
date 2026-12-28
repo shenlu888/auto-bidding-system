@@ -73,23 +73,20 @@ function setCurrentProject(pid) {
 }
 
 function renderHome(d) {
+  // 首页只保留决策所需的 6 个信号，细分数据仍在各业务页查看。
   const kpis = [
-    ['项目', d.projects, 'projects'], ['文件', d.files, 'files'],
+    ['项目总数', d.projects, 'projects'],
     ['待确认要素', d.elements_pending, 'elements', d.elements_pending ? 'warn' : ''],
-    ['报价单', d.quotes, 'quotes'], ['商机', d.opportunities, 'radar'],
-    ['参数阻断', d.param_blocking, 'response', d.param_blocking ? 'alert' : ''],
-    ['检查阻断', d.check_blocked, 'check', d.check_blocked ? 'alert' : ''],
-    ['组装导出', d.export_packages, 'assembly', d.export_done ? 'teal' : ''],
-    ['递交包', d.submission_packets, 'delivery'],
-    ['今日新采', d.today_new_opportunities, 'harvest', d.today_new_opportunities ? 'teal' : ''],
-    ['待甄选', d.feasibility_pending, 'harvest', d.feasibility_pending ? 'warn' : ''],
-    ['到期提醒', d.due_reminders, 'delivery', d.due_reminders ? 'warn' : ''],
-    ['管理驾驶舱', d.overdue_tasks, 'metrics', d.overdue_tasks ? 'warn' : ''],
+    ['文件总数', d.files, 'files'],
+    ['今日新商机', d.today_new_opportunities, 'harvest', d.today_new_opportunities ? 'teal' : ''],
+    ['阻断与检查风险', Number(d.param_blocking || 0) + Number(d.check_blocked || 0), 'check',
+      d.param_blocking || d.check_blocked ? 'alert' : ''],
+    ['近期到期开标', d.due_reminders, 'delivery', d.due_reminders ? 'warn' : ''],
   ];
   document.getElementById('kpis').innerHTML = kpis.map(([l, n, go, cls]) =>
-    `<div class="kpi ${cls || ''}" data-go="${go}" title="点击进入${NAV_LABELS[go] || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
+    `<div class="kpi ${cls || ''}" data-go="${go}" role="button" tabindex="0" aria-label="${l} ${n}，进入${NAV_LABELS[go] || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
 
-  // 常用待办：按风险优先级排序，首屏默认展开，点击直达处理
+  // 有待办才展示，先呈现会阻塞交付或需要人工确认的事项。
   const todos = [
     ['参数阻断级告警', d.param_blocking, 'response', 'red', '整改确认'],
     ['导出检查阻断', d.check_blocked, 'check', 'red', '关闭阻断'],
@@ -103,9 +100,11 @@ function renderHome(d) {
     ['待导出组装包', d.export_packages - d.export_done, 'assembly', 'violet', '门禁导出'],
     ['S 级商机', d.opportunities_s, 'radar', '', '评估跟进'],
   ];
-  document.getElementById('todoBox').innerHTML = todos.map(([t, n, go, dot, act]) =>
-    `<div class="todo-item ${n ? '' : 'zero'}" data-go="${go}"><span class="dot ${dot}"></span>` +
-    `<span class="t">${t}</span><span class="num">${n}</span><span class="note">${act}</span><span class="arrow">›</span></div>`).join('');
+  const activeTodos = todos.filter(([, n]) => Number(n) > 0);
+  document.getElementById('todoBox').innerHTML = activeTodos.length ? activeTodos.map(([t, n, go, dot, act]) =>
+    `<div class="todo-item ${n ? '' : 'zero'}" data-go="${go}" role="button" tabindex="0" aria-label="${t} ${n}，${act}"><span class="dot ${dot}"></span>` +
+    `<span class="t">${t}</span><span class="num">${n}</span><span class="note">${act}</span><span class="arrow" aria-hidden="true">›</span></div>`).join('') :
+    '<div class="todo-empty"><span class="todo-empty-mark">✓</span><div><b>当前没有待处理事项</b><small>新的任务和风险会显示在这里</small></div></div>';
 
   const quicks = [
     ['＋', '新建项目', 'projects', 'newProjectName'],
@@ -113,26 +112,18 @@ function renderHome(d) {
     ['∑', '商务报价测算', 'estimate', 'estName'],
     ['✎', '生成章节草稿', 'compile', 'chapterTitle'],
     ['⛨', '执行导出前检查', 'check'],
-    ['⬡', '组装预览与导出', 'assembly'],
-    ['➤', '检查递交门禁', 'delivery', null, 'checkReadiness'],
-    ['✓', '人工审批流', 'approval'],
-    ['▤', '参数响应录入', 'response', 'respName'],
-    ['⛏', '每日采集简报', 'harvest'],
-    ['▥', '管理驾驶舱', 'metrics'],
   ];
   document.getElementById('quickBox').innerHTML = quicks.map(([qi, label, go, focus, act]) =>
     `<button class="quick-btn" data-go="${go}" ${focus ? `data-focus="${focus}"` : ''} ${act ? `data-act="${act}"` : ''}><span class="qi">${qi}</span>${label}</button>`).join('');
 
   const pipe = [
-    ['01', '商机准入', '雷达采集 · 评分分级', 'radar'],
-    ['02', '项目资料', '文件 · 解析 · 招标要素', 'projects'],
-    ['03', '报价决策', '测算 · 决策依据卡片', 'estimate'],
-    ['04', '编制审批', '章节编制 · 5 级审批', 'compile'],
-    ['05', '参数门禁', '偏离表 · 导出前检查', 'response'],
-    ['06', '组装递交', '文件组装 · CA 递交', 'assembly'],
+    ['01', '商机评估', '发现机会并评估参与条件', 'radar'],
+    ['02', '项目准备', '管理文件、解析和招标要求', 'projects'],
+    ['03', '编制与报价', '组织响应内容并完成人工审批', 'compile'],
+    ['04', '复核与交付', '检查、组装并跟进递交回执', 'check'],
   ];
   document.getElementById('pipelineBox').innerHTML = pipe.map(([idx, nm, ds, go]) =>
-    `<div class="pipe-step" data-go="${go}"><div class="idx">STAGE ${idx}</div><div class="nm">${nm}</div><div class="ds">${ds}</div></div>`).join('');
+    `<div class="pipe-step" data-go="${go}" role="button" tabindex="0" aria-label="${nm}，${ds}"><div class="idx">阶段 ${idx}</div><div class="nm">${nm}</div><div class="ds">${ds}</div></div>`).join('');
 }
 
 async function loadDashboard() {
@@ -391,6 +382,14 @@ document.querySelector('main').addEventListener('click', (e) => {
   if (el.dataset.act === 'checkReadiness') {
     setTimeout(() => document.getElementById('checkReadiness').click(), 80);
   }
+});
+
+document.querySelector('main').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target.closest('[data-go][role="button"]');
+  if (!el) return;
+  e.preventDefault();
+  el.click();
 });
 
 document.getElementById('toggleSide').addEventListener('click', () => {
