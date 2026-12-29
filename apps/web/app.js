@@ -644,7 +644,8 @@ document.getElementById('calcQuote').addEventListener('click', async () => {
         unit_cost: Number(document.getElementById('quoteCost').value) || 0,
         unit_price: Number(document.getElementById('quotePrice').value) || 0 }],
     });
-    document.getElementById('quoteItem').value = ''; toast('报价已按规则测算'); await refreshAll();
+    document.getElementById('quoteItem').value = '';
+    toast('已按历史兼容路径 formula_v1 测算；正式报价请改用「报价测算器」pricing_v2'); await refreshAll();
   } catch (e) { toast(e.message, true); }
 });
 

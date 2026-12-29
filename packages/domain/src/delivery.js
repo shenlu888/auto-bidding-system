@@ -54,9 +54,9 @@ function computeReadiness(domain, orgId, projectId) {
   const submitted = !!(packet && ['confirmed', 'submitted', 'archived'].includes(packet.status)) || !!caSubmitted;
 
   const checks = [
-    { key: 'approval', label: '5 级审批全部通过且未终止（含第 5 级 CA 授权递交确认）',
+    { key: 'approval', label: '5 级审批全部通过且未终止（第 5 级为 CA 授权递交预授权）',
       pass: !!apr && !apr.terminated && !!step5 && step5.status === 'approved',
-      reason: !apr ? '项目尚未初始化 5 级审批流' : apr.terminated ? '审批流已因驳回终止' : !step5 || step5.status !== 'approved' ? '第 5 级「CA 授权递交确认」未通过' : '5 级审批全部通过',
+      reason: !apr ? '项目尚未初始化 5 级审批流' : apr.terminated ? '审批流已因驳回终止' : !step5 || step5.status !== 'approved' ? '第 5 级「CA 授权递交预授权」未通过' : '5 级审批全部通过',
       source: apr ? { type: 'approvals', id: apr.id } : null },
     { key: 'quote_frozen', label: '我方报价单已冻结',
       pass: quotes.length > 0,
@@ -199,7 +199,7 @@ function attachDelivery(DomainService) {
       }
       const lastStep = apr.steps && apr.steps.find((s) => s.step === 5);
       if (apr.terminated || !lastStep || lastStep.status !== 'approved') {
-        throw fail(ERROR_CODES.INVALID_STATE, '第 5 级「CA 授权递交确认」未通过，禁止二次确认递交');
+        throw fail(ERROR_CODES.INVALID_STATE, '第 5 级「CA 授权递交预授权」未通过，禁止二次确认递交');
       }
       const dup = this.store.list('ca_submissions', orgId).find((c) => c.project_id === pid);
       if (dup) {

@@ -152,7 +152,8 @@
           <input id="quoteQty" type="number" placeholder="数量" value="10" style="width:80px">
           <input id="quoteCost" type="number" placeholder="单位成本" value="30" style="width:100px">
           <input id="quotePrice" type="number" placeholder="单价" value="50" style="width:90px">
-          <button id="calcQuote">规则测算</button>
+          <button id="calcQuote">规则测算（历史兼容）</button>
+          <span class="note">formula_v1 旧路径仅作兼容，正式报价请统一使用「报价测算器」面板（pricing_v2）</span>
         </div>
         <div id="quotesList" class="list"></div>
       </section>
@@ -299,7 +300,7 @@
       <section id="panel-approval" class="panel">
         <div class="bar">
           <button id="initApproval">初始化当前项目 5 级审批</button>
-          <span class="note">资格准入 → 商务报价审核 → 投标决策 Go/No-Go → 标书终审签发 → CA 授权递交确认</span>
+          <span class="note">资格准入 → 商务报价审核 → 投标决策 Go/No-Go → 标书终审签发 → CA 授权递交预授权（仅同意进入递交准备；实际递交仍需 9 项门禁全绿 + 授权人本地插 KEY 二次确认，CA 介质不云端托管）</span>
         </div>
         <div id="approvalsList" class="list"></div>
       </section>

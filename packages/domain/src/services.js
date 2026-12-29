@@ -45,6 +45,34 @@ const DEFAULT_PERMISSIONS = Object.freeze({
     'harvest:read'],
 });
 
+/** 解析要素草稿抽取规则（文本级演示解析，不声称 PDF/OCR 能力） */
+const ELEMENT_DRAFT_RULES = Object.freeze([
+  { kind: 'qualification', label: '资格条件', re: /营业执照|资质|资格条件|供应商资格|准入条件|独立法人/ },
+  { kind: 'scoring', label: '评分办法', re: /评分|分值|综合评分|打分|权重|评审因素/ },
+  { kind: 'disqualification', label: '废标/否决项', re: /废标|否决投标|无效投标|否决项|实质性要求|不予受理/ },
+  { kind: 'time_node', label: '时间节点', re: /截止时间|递交截止|开标时间|投标截止|工期|交付期|服务期/ },
+  { kind: 'risk', label: '风险条款', re: /保证金|违约|罚款|风险|赔付|质保|违约责任/ },
+]);
+
+/** 把演示文本载荷切成「页 → 段落 / 表格」，保留来源定位 */
+function buildParsedPages(text) {
+  const lines = String(text == null ? '' : text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) {
+    return [{ page: 1, paragraphs: [{ id: newId('para'), text: '招标公告：项目概况与采购范围', locator: { page: 1, block: 0 } }],
+      tables: [{ id: newId('tbl'), headers: ['序号', '资格条件'], rows: [['1', '具备有效营业执照']], locator: { page: 1, table: 0 } }] }];
+  }
+  const paragraphs = [];
+  const tableLines = [];
+  lines.forEach((l, i) => {
+    if (l.includes('|') && l.split('|').length >= 3) tableLines.push({ l, i });
+    else paragraphs.push({ id: newId('para'), text: l, locator: { page: 1, block: i } });
+  });
+  const tables = tableLines.length ? [{ id: newId('tbl'), headers: ['项目', '内容'],
+    rows: tableLines.map(({ l }) => l.split('|').map((c) => c.trim()).filter(Boolean).slice(0, 2)),
+    locator: { page: 1, table: 0 } }] : [];
+  return [{ page: 1, paragraphs, tables }];
+}
+
 class DomainService {
   constructor(dataDir) {
     this.store = new Store(dataDir);
@@ -183,6 +211,8 @@ class DomainService {
         project_id: projectId, name, category: category || 'tender_doc',
         size: size || (content ? Buffer.byteLength(String(content)) : 0),
         sha256: hash, version, scan_status: 'pending',
+        // 演示解析用的文本载荷（截断），供 P2-1 解析后自动抽要素草稿；真实 PDF/Word/OCR 仍待接入
+        content_text: content != null ? String(content).slice(0, 20000) : null,
       },
     });
     this.store.insert('files', e);
@@ -254,26 +284,77 @@ class DomainService {
         { status: 'failed', error: '模拟解析失败：文档编码不可识别' },
         { actor: 'system', transitionKind: 'parse_task' });
     } else {
+      const file = this.store.get('files', running.file_id, orgId);
       const doc = createEntity({
         prefix: 'doc', orgId, status: 'active', createdBy: 'system',
         data: {
           project_id: running.project_id, file_id: running.file_id,
           source_sha256: running.file_sha256, parse_task_id: running.id,
-          pages: [
-            { page: 1, paragraphs: [{ id: newId('para'), text: '招标公告：项目概况与采购范围', locator: { page: 1, block: 0 } }],
-              tables: [{ id: newId('tbl'), headers: ['序号', '资格条件'], rows: [['1', '具备有效营业执照']], locator: { page: 1, table: 0 } }] },
-          ],
+          pages: buildParsedPages(file.content_text),
         },
       });
       this.store.insert('documents', doc);
       this.store.audit({ orgId, actor: 'system', action: 'parse_result', targetType: 'documents', targetId: doc.id });
+      // P2-1：解析完成后自动生成待人工确认的要素草稿（文本级演示解析，不伪造结论）
+      const drafts = this._generateElementDrafts(orgId, running, doc);
       next = this.store.update('parse_tasks', id, orgId,
-        { status: 'succeeded', error: null, result: { document_id: doc.id, page_count: doc.pages.length } },
+        { status: 'succeeded', error: null,
+          result: { document_id: doc.id, page_count: doc.pages.length, element_draft_count: drafts.length } },
         { actor: 'system', transitionKind: 'parse_task' });
+      if (drafts.length) {
+        this.store.audit({ orgId, actor: 'system', action: 'parse_element_drafts', targetType: 'parse_tasks',
+          targetId: id, after: { count: drafts.length, document_id: doc.id } });
+      }
     }
     this.store.audit({ orgId, actor: 'system', action: 'parse_step', targetType: 'parse_tasks', targetId: id,
       before: { status: running.status }, after: { status: next.status, attempts: next.attempts } });
     return next;
+  }
+
+  /**
+   * P2-1 从解析文档自动抽取要素草稿：按关键词归类到资格/评分/废标/时间/风险，
+   * 一律 status=pending 且 origin=parse_draft，必须经人工 confirmElement 才生效。
+   * 同一解析任务幂等；与项目内已有要素按 kind+title 去重；单类最多 3 条、总量最多 10 条。
+   */
+  _generateElementDrafts(orgId, task, doc) {
+    const existing = this.store.list('elements', orgId).filter((e) => e.project_id === task.project_id);
+    if (existing.some((e) => e.parse_task_id === task.id)) return [];
+    const seen = new Set(existing.map((e) => `${e.kind}|${e.title}`));
+    const segments = [];
+    for (const page of doc.pages || []) {
+      for (const p of page.paragraphs || []) segments.push({ text: String(p.text || ''), locator: p.locator });
+      for (const t of page.tables || []) {
+        for (const row of t.rows || []) segments.push({ text: row.join('：'), locator: t.locator });
+      }
+    }
+    const perKind = {};
+    const drafts = [];
+    for (const { text, locator } of segments) {
+      if (!text.trim()) continue;
+      for (const rule of ELEMENT_DRAFT_RULES) {
+        if (!rule.re.test(text)) continue;
+        const title = `${rule.label}：${text.replace(/\s+/g, ' ').slice(0, 48)}`;
+        const key = `${rule.kind}|${title}`;
+        if (seen.has(key)) continue;
+        perKind[rule.kind] = (perKind[rule.kind] || 0) + 1;
+        if (perKind[rule.kind] > 3) continue;
+        seen.add(key);
+        const e = createEntity({
+          prefix: 'elm', orgId, status: 'pending', createdBy: 'system',
+          data: {
+            project_id: task.project_id, kind: rule.kind, title, detail: text,
+            source_locator: locator || null, reviewed_by: null, reviewed_at: null,
+            origin: 'parse_draft', parse_task_id: task.id, document_id: doc.id,
+          },
+        });
+        this.store.insert('elements', e);
+        this.store.audit({ orgId, actor: 'system', action: 'element_draft', targetType: 'elements',
+          targetId: e.id, after: { kind: rule.kind, parse_task_id: task.id } });
+        drafts.push(e);
+        if (drafts.length >= 10) return drafts;
+      }
+    }
+    return drafts;
   }
 
   retryParseTask(orgId, id, actor, requestId) {

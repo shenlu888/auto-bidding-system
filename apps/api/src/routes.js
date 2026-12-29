@@ -77,8 +77,12 @@ function buildRoutes(domain) {
     domain.confirmElement(orgId, pathname.split('/')[4], body.decision, { ...actor, requestId }, requestId), true);
 
   // 报价中心（测算 → 提交复核 → 人工确认 → 冻结，全程审计留痕）
-  reg('POST', `${P}/quotes/calculate`, ({ orgId, body, actor, requestId }) =>
-    domain.calculateQuote({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
+  // 历史兼容入口（formula_v1）：正式报价统一走 /quotes/estimate（pricing_v2）
+  reg('POST', `${P}/quotes/calculate`, ({ orgId, body, actor, requestId }) => {
+    const quote = domain.calculateQuote({ orgId, ...body, actor: { ...actor, requestId }, requestId });
+    return { ...quote, deprecated: true, engine: 'formula_v1 (legacy)',
+      deprecation_note: '历史兼容路径，正式报价请使用 POST /quotes/estimate（pricing_v2）' };
+  }, true);
   reg('POST', `${P}/quotes/:id/submit-review`, ({ orgId, actor, requestId, pathname }) =>
     domain.submitQuoteReview(orgId, pathname.split('/')[4], { ...actor, requestId }, requestId), true);
   reg('POST', `${P}/quotes/:id/confirm`, ({ orgId, actor, requestId, pathname }) =>

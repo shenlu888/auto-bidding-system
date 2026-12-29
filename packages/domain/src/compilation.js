@@ -28,7 +28,8 @@ const APPROVAL_STEPS = Object.freeze([
   { key: 'quote', label: '商务报价审核', permission: 'approval:quote' },
   { key: 'decision', label: '投标决策 Go/No-Go', permission: 'approval:decision' },
   { key: 'final', label: '标书终审签发', permission: 'approval:final' },
-  { key: 'ca_submit', label: 'CA 授权递交确认', permission: 'approval:ca_submit' },
+  { key: 'ca_submit', label: 'CA 授权递交预授权', permission: 'approval:ca_submit',
+    note: '递交前授权意向确认（预授权）：仅表示同意进入递交准备，实际递交仍须走 9 项门禁与授权人本地插 KEY 二次确认，CA 介质不云端托管' },
 ]);
 
 function canDecideStep(domain, actor, stepKey) {
@@ -40,6 +41,7 @@ function canDecideStep(domain, actor, stepKey) {
 function buildApprovalSteps() {
   return APPROVAL_STEPS.map((s, i) => ({
     step: i + 1, key: s.key, label: s.label, permission: s.permission,
+    note: s.note || null,
     status: 'pending', decided_by: null, decided_at: null, comment: null,
   }));
 }

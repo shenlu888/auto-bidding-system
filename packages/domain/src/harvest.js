@@ -14,6 +14,7 @@ const path = require('node:path');
 const { createEntity } = require('./entity');
 const { now, sha256, fail, ERROR_CODES } = require('../../shared/src');
 const { KEYWORD_MATRIX, PLATFORM_TIERS, matchKeywords, scoreOpportunity } = require('./radar');
+const { fetchRuleNotices } = require('./crawler');
 
 const CATEGORY_LABELS = Object.freeze({
   material: '广告物料', banner: '条幅/喷绘/写真', card: '名片/工牌',
@@ -209,8 +210,18 @@ function attachHarvest(DomainService) {
     },
 
     async _fetchPublicNotices(rule, date) {
+      // 1) 外部注入的采集器（测试 / 专用站点适配）优先
       if (this._crawlFetcher) return await this._crawlFetcher(rule, date);
-      // 配置了公开 JSON 源时由外部调度脚本预取并注入；领域层默认只读本地演示源
+      // 2) 规则配置了公开源：走零依赖公开 JSON/HTML 适配器（不绕反爬、不代登录）
+      if (rule.source_url) {
+        const opts = {};
+        if (process.env.CRAWL_TIMEOUT_MS) opts.timeoutMs = Number(process.env.CRAWL_TIMEOUT_MS);
+        if (process.env.CRAWL_RETRIES !== undefined && process.env.CRAWL_RETRIES !== '') {
+          opts.retries = Number(process.env.CRAWL_RETRIES);
+        }
+        return await fetchRuleNotices(rule, opts);
+      }
+      // 3) 未配置公开源：保持既有本地演示源行为（可重放）
       return readLocalSource(this.store.dataDir, date);
     },
 
@@ -335,7 +346,9 @@ function attachHarvest(DomainService) {
           data: { crawl_date: day, rule_id: rule.id, rule_name: rule.name,
             rule_snapshot: { regions: rule.regions, categories: rule.categories, platforms: rule.platforms,
               conditions: rule.conditions, schedule_time: rule.schedule_time },
-            source_url: rule.source_url || null, trigger: a.id === 'system' ? 'scheduler' : 'manual',
+            source_url: rule.source_url || null,
+            source_kind: fetcher || this._crawlFetcher ? 'injected' : (rule.source_url ? 'public_url' : 'demo_source'),
+            trigger: a.id === 'system' ? 'scheduler' : 'manual',
             fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, error: null } });
         this.store.insert('crawl_runs', run);
 
