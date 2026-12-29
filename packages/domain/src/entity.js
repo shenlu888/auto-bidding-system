@@ -25,18 +25,21 @@ function createEntity({ prefix, orgId, status, createdBy, data = {} }) {
 
 /** 状态机定义：对齐《开发前准备总文件 V2.0》第 5.2-5.5 节 */
 const STATE_MACHINES = Object.freeze({
-  // 项目状态：草稿、待评估、评估中、已立项、编制中、待复核、整改中、待最终确认、已冻结、已导出、已归档、已取消
+  // 项目状态：草稿、待评估、评估中、已立项、编制中、待复核、整改中、待最终确认、已冻结、已导出、已递交、已归档、已取消
   project: {
-    draft: ['pending_eval', 'cancelled'],
-    pending_eval: ['evaluating', 'cancelled'],
-    evaluating: ['approved', 'cancelled'],
-    approved: ['compiling', 'cancelled'],
-    compiling: ['pending_review', 'cancelled'],
-    pending_review: ['rectifying', 'pending_final'],
-    rectifying: ['pending_review'],
-    pending_final: ['frozen', 'rectifying'],
-    frozen: ['exported'],
-    exported: ['archived'],
+    draft: ['pending_eval', 'active', 'preparing', 'cancelled'],
+    pending_eval: ['evaluating', 'active', 'preparing', 'cancelled'],
+    evaluating: ['approved', 'active', 'preparing', 'cancelled'],
+    approved: ['compiling', 'active', 'preparing', 'cancelled'],
+    active: ['preparing', 'compiling', 'exported', 'submitted', 'archived', 'cancelled'],
+    preparing: ['pending_review', 'compiling', 'exported', 'submitted', 'archived', 'cancelled'],
+    compiling: ['pending_review', 'exported', 'submitted', 'archived', 'cancelled'],
+    pending_review: ['rectifying', 'pending_final', 'exported', 'cancelled'],
+    rectifying: ['pending_review', 'cancelled'],
+    pending_final: ['frozen', 'rectifying', 'exported', 'cancelled'],
+    frozen: ['exported', 'submitted', 'cancelled'],
+    exported: ['submitted', 'archived'],
+    submitted: ['archived'],
     archived: [],
     cancelled: [],
   },
@@ -78,8 +81,8 @@ const STATE_MACHINES = Object.freeze({
   },
   // 商机（雷达采集 → 评分 → 商机池分级 → 立项/放弃）
   opportunity: {
-    collected: ['scored', 'dropped'],
-    scored: ['pooled', 'dropped'],
+    collected: ['scored', 'pooled', 'converted', 'dropped'],
+    scored: ['pooled', 'converted', 'dropped'],
     pooled: ['converted', 'dropped'],
     converted: [],
     dropped: [],

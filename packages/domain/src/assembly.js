@@ -261,7 +261,7 @@ function attachAssembly(DomainService) {
         manifest_sha256: cur.manifest_sha256, confirm_code: String(confirm_code).trim(),
         exported_at: exportedAt, exported_by: actor.id, format: 'structured_manifest_v1',
       }));
-      return this.store.update('export_packages', id, orgId, {
+      const updated = this.store.update('export_packages', id, orgId, {
         status: 'exported',
         exported_at: exportedAt,
         exported_by: actor.id,
@@ -271,13 +271,47 @@ function attachAssembly(DomainService) {
         export_sha256,
         render_note: '零外部依赖模式输出结构化清单与检查报告；真实 Word/PDF 渲染待引入文档依赖',
       }, { actor: actor.id, transitionKind: 'export_package', requestId });
+      this.store.audit({ orgId, actor: actor.id, action: 'assembly_export', targetType: 'export_packages',
+        targetId: id, after: { project_id: cur.project_id, export_sha256, manifest_sha256: cur.manifest_sha256, note: note || null }, requestId });
+      this.advanceProjectStatus(orgId, cur.project_id, 'exported', actor, requestId,
+        ['draft', 'active', 'approved', 'preparing', 'compiling', 'pending_review', 'pending_final', 'frozen']);
+      return updated;
     },
 
     /** 导出包归档（exported → archived） */
     archiveExportPackage(orgId, id, actor, requestId) {
       this.assertPermission(actor, 'assembly:export');
-      return this.store.update('export_packages', id, orgId, { status: 'archived', archived_at: now() },
+      const updated = this.store.update('export_packages', id, orgId, { status: 'archived', archived_at: now() },
         { actor: actor.id, transitionKind: 'export_package', requestId });
+      this.store.audit({ orgId, actor: actor.id, action: 'assembly_archive', targetType: 'export_packages',
+        targetId: id, after: { project_id: updated.project_id, export_sha256: updated.export_sha256 || null }, requestId });
+      return updated;
+    },
+
+    /** 结构化导出清单（供下载/归档核对） */
+    getExportManifest(orgId, id, actor) {
+      this.assertPermission(actor, 'assembly:read');
+      const p = this.store.get('export_packages', id, orgId);
+      return {
+        schema: 'abs.export.manifest.v1',
+        export_package_id: p.id,
+        project_id: p.project_id,
+        project_name: p.project_name,
+        status: p.status,
+        version: p.version,
+        manifest_sha256: p.manifest_sha256,
+        export_sha256: p.export_sha256 || null,
+        export_format: p.export_format || null,
+        exported_at: p.exported_at || null,
+        exported_by: p.exported_by || null,
+        confirm_code: p.confirm_code || null,
+        gate: p.gate || null,
+        stats: p.stats || null,
+        directory_tree: p.directory_tree || [],
+        indexes: p.indexes || {},
+        diff_report: p.diff_report || {},
+        note: p.export_note || p.note || null,
+      };
     },
 
     listExportPackages(orgId, actor, { projectId, project_id } = {}) {

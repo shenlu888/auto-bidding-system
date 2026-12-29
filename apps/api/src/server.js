@@ -64,13 +64,24 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
       const match = routes.find((r) => r.method === method && r.pattern.test(pathname));
       if (!match) throw fail(ERROR_CODES.NOT_FOUND, `未找到路由：${method} ${pathname}`);
 
-      const idemKey = makeIdempotencyKey({
-        orgId, method, path: pathname, body,
-        token: req.headers['idempotency-key'] || (match.idempotent ? 'auto' : null),
-      });
-      const run = match.idempotent
-        ? domain.store.idempotentRun(idemKey, () => match.handler(ctx))
-        : { cached: false, result: await match.handler(ctx) };
+      // 幂等策略：仅「创建一次」类接口默认自动幂等；可重跑类接口不做自动幂等，
+      // 任何接口都可通过显式 Idempotency-Key 请求头主动启用幂等防重。
+      const explicitKey = req.headers['idempotency-key'] || null;
+      const useIdem = !!match.idempotent || !!explicitKey;
+      const idemKey = useIdem
+        ? makeIdempotencyKey({ orgId, method, path: pathname, body, token: explicitKey || 'auto' })
+        : null;
+      let run = { cached: false, result: null };
+      if (useIdem && domain.store.state.idempotency[idemKey]) {
+        run = { cached: true, result: domain.store.state.idempotency[idemKey].result };
+      } else {
+        const result = await match.handler(ctx);
+        if (useIdem) {
+          domain.store.state.idempotency[idemKey] = { key: idemKey, result, created_at: new Date().toISOString() };
+          domain.store.persist();
+        }
+        run = { cached: false, result };
+      }
       const out = ok(run.result, requestId, { idempotent_hit: run.cached });
       send(res, out);
     } catch (e) {

@@ -59,6 +59,12 @@ function buildRoutes(domain) {
     return task;
   }, true);
 
+  // 解析产出文档（P2-1：解析结果可读）
+  reg('GET', `${P}/documents/:id`, ({ orgId, actor, pathname }) =>
+    domain.getDocument(orgId, pathname.split('/')[4], actor));
+  reg('GET', `${P}/projects/:id/documents`, ({ orgId, actor, pathname }) =>
+    domain.listDocuments(orgId, actor, { projectId: pathname.split('/')[4] }));
+
   // 招标要素
   reg('POST', `${P}/elements`, ({ orgId, body, actor, requestId }) =>
     domain.addElement({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
@@ -110,6 +116,8 @@ function buildRoutes(domain) {
     }));
   reg('POST', `${P}/opportunities/:id/score`, ({ orgId, actor, requestId, pathname }) =>
     domain.scoreOpportunityById(orgId, pathname.split('/')[4], { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/opportunities/:id/convert`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.convertOpportunity(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
   reg('POST', `${P}/opportunities/:id/ca-evaluate`, ({ orgId, body, actor, requestId, pathname }) =>
     domain.evaluateCa({ orgId, opportunityId: pathname.split('/')[4], params: body || {}, actor: { ...actor, requestId }, requestId }), true);
   reg('GET', `${P}/ca-decisions`, ({ orgId, actor }) => domain.listCaDecisions(orgId, actor));
@@ -228,6 +236,8 @@ function buildRoutes(domain) {
     domain.listExportPackages(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
   reg('GET', `${P}/export-packages/:id`, ({ orgId, actor, pathname }) =>
     domain.getExportPackage(orgId, pathname.split('/')[4], actor));
+  reg('GET', `${P}/export-packages/:id/manifest`, ({ orgId, actor, pathname }) =>
+    domain.getExportManifest(orgId, pathname.split('/')[4], actor));
   reg('POST', `${P}/export-packages/:id/export`, ({ orgId, body, actor, requestId, pathname }) =>
     domain.exportExportPackage(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
   reg('POST', `${P}/export-packages/:id/archive`, ({ orgId, actor, requestId, pathname }) =>
@@ -259,9 +269,10 @@ function buildRoutes(domain) {
       verdict: url.searchParams.get('verdict') || undefined,
       status: url.searchParams.get('status') || undefined,
     }));
+  // 可行性甄选可随规则/商机状态反复重评（重评产生新结论并留痕，不做自动幂等）
   reg('POST', `${P}/feasibility-checks`, ({ orgId, body, actor, requestId }) =>
     domain.runFeasibilityCheck(orgId, { opportunityId: body.opportunity_id || body.opportunityId,
-      ruleId: body.rule_id || body.ruleId }, { ...actor, requestId }, requestId), true);
+      ruleId: body.rule_id || body.ruleId }, { ...actor, requestId }, requestId));
   reg('POST', `${P}/feasibility-checks/:id/confirm`, ({ orgId, body, actor, requestId, pathname }) =>
     domain.confirmFeasibility(orgId, pathname.split('/')[4], body || {}, { ...actor, requestId }, requestId), true);
 

@@ -12,6 +12,7 @@
 const { createEntity } = require('./entity');
 const { now, sha256, fail, ERROR_CODES } = require('../../shared/src');
 const { evaluateDeviation } = require('./response');
+const { composeAssembly } = require('./assembly');
 
 const LEVELS = Object.freeze(['blocking', 'major', 'minor', 'info']);
 const LEVEL_LABEL = Object.freeze({ blocking: '阻断级', major: '严重级', minor: '一般级', info: '提示级' });
@@ -105,7 +106,7 @@ function attachCheck(DomainService) {
       for (const s of sections) {
         const body = String(s.body || '');
         if (/\{\{[^}]+\}\}|\[待填\]|待补充|TODO/.test(body)) {
-          findings.push(mk('major', '格式规范', 'UNCONFIRMED_PLACEHOLDER', `章节含未确认占位符：${s.chapter}`, { type: 'sections', id: s.id }));
+          findings.push(mk('blocking', '格式规范', 'UNCONFIRMED_PLACEHOLDER', `章节含未确认占位符：${s.chapter}`, { type: 'sections', id: s.id }));
         }
         for (const word of forbidden) {
           if (body.includes(word)) findings.push(mk('blocking', '格式规范', 'SENSITIVE_WORD', `章节含违规敏感词「${word}」：${s.chapter}`, { type: 'sections', id: s.id }));
@@ -184,20 +185,29 @@ function attachCheck(DomainService) {
       return this.store.get('check_reports', id, orgId);
     },
 
-    /** 最新检查报告与导出许可（供 P2 文件组装与导出调用） */
+    /** 最新检查报告与导出许可（供 P2 文件组装与导出调用；同时校验组装差异阻断结论） */
     getExportGate(orgId, { projectId, project_id } = {}, actor) {
       this.assertPermission(actor, 'check:read');
       const pid = projectId || project_id;
+      if (!pid) return { project_id: null, can_export: false, report: null, reason: '缺少 project_id' };
+      this.store.get('projects', pid, orgId);
       const rows = this.store.list('check_reports', orgId).filter((r) => r.project_id === pid)
         .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
       const latest = rows[0] || null;
+      const composed = composeAssembly(this.store, orgId, pid, null);
+      const assemblyBlocking = composed.diff_report.blocking_count;
+      const reportOk = !!(latest && latest.can_export && latest.status === 'reviewed');
+      const can_export = reportOk && assemblyBlocking === 0;
       return {
-        project_id: pid || null,
-        can_export: !!(latest && latest.can_export && latest.status === 'reviewed'),
+        project_id: pid,
+        can_export,
         report: latest,
+        assembly_blocking: assemblyBlocking,
         reason: !latest ? '尚未执行导出前检查'
           : !latest.can_export ? `存在 ${latest.counts.blocking} 项阻断级问题`
-            : latest.status !== 'reviewed' ? '检查已通过但尚未人工复核' : null,
+            : latest.status !== 'reviewed' ? '检查已通过但尚未人工复核'
+              : assemblyBlocking > 0 ? `组装差异存在 ${assemblyBlocking} 项阻断级问题`
+                : null,
       };
     },
   });

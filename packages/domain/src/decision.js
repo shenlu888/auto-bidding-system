@@ -44,7 +44,9 @@ function attachDecision(DomainService) {
       } else if (pid) {
         const project = this.store.get('projects', pid, orgId);
         const opps = this.store.list('opportunities', orgId);
-        opp = opps.find((o) => o.project_id === pid || o.opportunity_id === pid)
+        // 优先按项目保存的 opportunity_id 精确关联（改名不丢），标题包含仅作历史数据兜底
+        opp = (project.opportunity_id && opps.find((o) => o.id === project.opportunity_id))
+          || opps.find((o) => o.project_id === pid || o.opportunity_id === pid)
           || opps.find((o) => project && o.title && (project.name.includes(o.title) || o.title.includes(project.name)))
           || null;
       }

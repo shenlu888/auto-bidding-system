@@ -13,35 +13,39 @@ const { createServer } = require('../apps/api/src/server');
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'abs-p2-'));
 const admin = { id: 'usr_admin', role: 'admin', org_id: 'org_demo' };
 
-/** 构造一个门禁全绿的项目 */
+/** 构造一个门禁全绿的项目（走通 9 项递交前置链路：报价冻结 → 证据章节 → 报名 → 审批 → 检查复核 → 正式导出） */
 function buildReadyProject(d) {
   const p = d.createProject({ orgId: 'org_demo', name: 'P2 递交演示项目', actor: admin });
   d.uploadFile({ orgId: 'org_demo', projectId: p.id, name: '招标文件.pdf', category: 'tender_doc', content: 'demo', actor: admin });
   d.upsertCaLedger({ orgId: 'org_demo', platform: '合肥优质采', region: '安徽合肥', scope: '全平台', actor: admin });
-  d.addCompanyRecord({ orgId: 'org_demo', table: 'company_material_cost',
+  const rec = d.addCompanyRecord({ orgId: 'org_demo', table: 'company_material_cost',
     data: { material_name: '喷绘布', unit_cost: 18 }, sourceFile: '材料采购单.pdf', sourcePage: 1, actor: admin });
   const q = d.estimateQuote({ orgId: 'org_demo', projectId: p.id,
     items: [{ name: '喷绘布', spec_craft: '520g', qty: 10, unit: '平方米', unit_cost: 18 }], actor: admin });
   d.confirmQuote('org_demo', d.finalizeQuote('org_demo', q.id, {}, admin).id, admin);
   d.freezeQuote('org_demo', q.id, admin);
-  const sec = d.generateSection({ orgId: 'org_demo', projectId: p.id, chapter: '资格响应', mode: 'strict', actor: admin });
-  d.reviewSection(orgIdOf(), sec.id, 'confirm', admin);
+  const sec = d.generateSection({ orgId: 'org_demo', projectId: p.id, chapter: '资格响应', mode: 'strict',
+    evidenceIds: [rec.id], actor: admin });
+  d.reviewSection('org_demo', sec.id, 'confirm', admin);
   const reg = d.addRegistration({ orgId: 'org_demo', projectId: p.id, deposit_amount: 5000, actor: admin });
   d.transitionRegistration('org_demo', reg.id, 'registered', {}, admin);
   d.transitionRegistration('org_demo', reg.id, 'deposit_paid', {}, admin);
   d.initApproval('org_demo', p.id, admin);
   for (let i = 1; i <= 5; i++) d.decideApproval('org_demo', p.id, { step: i, decision: 'approve' }, admin);
+  const chk = d.runPreExportCheck('org_demo', { projectId: p.id }, admin);
+  d.reviewCheckReport('org_demo', chk.id, { decision: 'approve' }, admin);
+  const exp = d.buildExportPackage('org_demo', { projectId: p.id }, admin);
+  d.exportExportPackage('org_demo', exp.id, { confirm_code: 'EXP-P2-001' }, admin);
   return p;
 }
-function orgIdOf() { return 'org_demo'; }
 
-test('7 道门禁：未就绪阻断生成包，逐项给出未过原因', () => {
+test('9 道门禁：未就绪阻断生成包，逐项给出未过原因', () => {
   const d = new DomainService(tmpDir());
   const p = d.createProject({ orgId: 'org_demo', name: '未就绪项目', actor: admin });
   const rd = d.getSubmissionReadiness('org_demo', { projectId: p.id }, admin);
   assert.equal(rd.ready, false);
-  assert.equal(rd.checks.length, 7);
-  assert.ok(rd.checks.filter((c) => !c.pass).length >= 6);
+  assert.equal(rd.checks.length, 9);
+  assert.ok(rd.checks.filter((c) => !c.pass).length >= 7);
   assert.throws(() => d.createSubmissionPacket('org_demo', { projectId: p.id }, admin),
     (e) => e.code === ERROR_CODES.INVALID_STATE && e.message.includes('门禁未全绿'));
   assert.ok(d.listAudit('org_demo', admin).some((l) => l.action === 'submission_readiness_check'));
@@ -57,8 +61,10 @@ test('递交包全链路：门禁全绿 → 生成(清单+指纹+指引) → 二
   const pkt = d.createSubmissionPacket('org_demo', { projectId: p.id }, admin);
   assert.equal(pkt.status, 'ready');
   assert.equal(pkt.platform, '合肥优质采');
-  assert.equal(pkt.items.length, 1);
-  assert.equal(pkt.items[0].name, '招标文件.pdf');
+  // 清单由正式导出包生成：正本 + 章节 + 参数响应 + 报价 + 附件 + 证据索引
+  assert.ok(pkt.items.length >= 4);
+  assert.ok(pkt.items.some((i) => i.category === 'bid_document'));
+  assert.ok(pkt.items.some((i) => i.name === '招标文件.pdf'));
   assert.match(pkt.manifest_sha256, /^[a-f0-9]{64}$/);
   assert.equal(pkt.checklist.length, 6);
   assert.ok(pkt.compliance_note.includes('不云端托管'));
@@ -137,18 +143,22 @@ test('Phase 3 · P2 HTTP API：7 条路由端到端 + 权限隔离', async () =>
     const pid = proj.data.id;
     await post('/api/v1/files', { project_id: pid, name: '招标文件.pdf', category: 'tender_doc', content: 'demo' });
     await post('/api/v1/ca-ledger', { platform: '合肥优质采', region: '安徽合肥', scope: '全平台' });
-    await post('/api/v1/company/company_material_cost', { data: { material_name: '喷绘布', unit_cost: 18 }, sourceFile: '材料采购单.pdf' });
+    const rec = await post('/api/v1/company/company_material_cost', { data: { material_name: '喷绘布', unit_cost: 18 }, sourceFile: '材料采购单.pdf' });
     const est = await post('/api/v1/quotes/estimate', { project_id: pid,
       items: [{ name: '喷绘布', spec_craft: '520g', qty: 2, unit: '平方米', unit_cost: 18 }] });
     await post(`/api/v1/quotes/${est.data.id}/finalize`, {});
     await post(`/api/v1/quotes/${est.data.id}/confirm`, {});
     await post(`/api/v1/quotes/${est.data.id}/freeze`, {});
-    const sec = await post('/api/v1/sections/generate', { project_id: pid, chapter: '资格响应', mode: 'strict' });
+    const sec = await post('/api/v1/sections/generate', { project_id: pid, chapter: '资格响应', mode: 'strict', evidence_ids: [rec.data.id] });
     await post(`/api/v1/sections/${sec.data.id}/review`, { decision: 'confirm' });
     const reg = await post('/api/v1/registrations', { project_id: pid, deposit_amount: 0 });
     await post(`/api/v1/registrations/${reg.data.id}/transition`, { status: 'registered' });
     await post('/api/v1/approvals/init', { project_id: pid });
     for (let i = 1; i <= 5; i++) await post(`/api/v1/approvals/${pid}/decide`, { step: i, decision: 'approve' });
+    const chk = await post('/api/v1/check-reports', { project_id: pid });
+    await post(`/api/v1/check-reports/${chk.data.id}/review`, { decision: 'approve' });
+    const exp = await post('/api/v1/export-packages', { project_id: pid });
+    await post(`/api/v1/export-packages/${exp.data.id}/export`, { confirm_code: 'API-P2-EXP' });
 
     // ① 门禁检查
     const rd = await get(`/api/v1/projects/${pid}/submission-readiness`);

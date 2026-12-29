@@ -24,7 +24,7 @@ function round2(n) {
   return +(Number(n) || 0).toFixed(2);
 }
 
-/** 7 道递交前置门禁判定（纯函数，返回逐项明细） */
+/** 9 道递交前置门禁判定（纯函数，返回逐项明细；含 6.12 检查与 6.11 导出） */
 function computeReadiness(domain, orgId, projectId) {
   const store = domain.store;
   const project = store.get('projects', projectId, orgId);
@@ -38,12 +38,20 @@ function computeReadiness(domain, orgId, projectId) {
   const files = store.list('files', orgId).filter((f) => f.project_id === projectId && f.sha256);
   const caSubmitted = store.list('ca_submissions', orgId).find((c) => c.project_id === projectId);
   const packet = store.list('submission_packets', orgId).find((p) => p.project_id === projectId);
+  const latestCheck = store.list('check_reports', orgId).filter((r) => r.project_id === projectId)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0] || null;
+  const latestExport = store.list('export_packages', orgId)
+    .filter((e) => e.project_id === projectId && (e.status === 'exported' || e.status === 'archived') && e.export_sha256)
+    .sort((a, b) => String(b.exported_at || b.created_at).localeCompare(String(a.exported_at || a.created_at)))[0] || null;
 
   const caValid = !!ca && ca.status === 'active'
     && (!ca.valid_until || new Date(ca.valid_until).getTime() >= Date.now())
     && (!ca.scope || ca.scope === '全平台' || ca.scope.includes('合肥'));
   const regOk = !!reg && reg.registration_status === 'registered'
     && (Number(reg.deposit_amount || 0) <= 0 || reg.deposit_status === 'paid');
+  const checkOk = !!latestCheck && latestCheck.can_export === true && latestCheck.status === 'reviewed';
+  const exportOk = !!latestExport;
+  const submitted = !!(packet && ['confirmed', 'submitted', 'archived'].includes(packet.status)) || !!caSubmitted;
 
   const checks = [
     { key: 'approval', label: '5 级审批全部通过且未终止（含第 5 级 CA 授权递交确认）',
@@ -55,9 +63,20 @@ function computeReadiness(domain, orgId, projectId) {
       reason: quotes.length ? `已冻结报价单 ${quotes[0].id}` : '无已冻结报价单',
       source: quotes.length ? { type: 'quotes', id: quotes[0].id } : null },
     { key: 'bid_doc_signed', label: '标书章节已确认/签发，项目已冻结或导出',
-      pass: signedSections.length > 0 || ['frozen', 'exported', 'archived'].includes(project.status),
-      reason: signedSections.length ? `已确认章节 ${signedSections.length} 项` : (['frozen', 'exported', 'archived'].includes(project.status) ? `项目状态 ${project.status}` : '标书尚未终审签发'),
+      pass: signedSections.length > 0 || ['frozen', 'exported', 'archived', 'submitted'].includes(project.status),
+      reason: signedSections.length ? `已确认章节 ${signedSections.length} 项` : (['frozen', 'exported', 'archived', 'submitted'].includes(project.status) ? `项目状态 ${project.status}` : '标书尚未终审签发'),
       source: signedSections.length ? { type: 'sections', id: signedSections[0].id } : { type: 'projects', id: project.id } },
+    { key: 'check_passed', label: '导出前检查已通过并经人工复核（6.12）',
+      pass: checkOk,
+      reason: !latestCheck ? '尚未执行导出前检查'
+        : !latestCheck.can_export ? `最新检查存在 ${latestCheck.counts?.blocking || 0} 项阻断级问题`
+          : latestCheck.status !== 'reviewed' ? '检查已通过但尚未人工复核' : `检查报告 ${latestCheck.id} 已复核通过`,
+      source: latestCheck ? { type: 'check_reports', id: latestCheck.id } : null },
+    { key: 'export_ready', label: '正式导出包已生成且摘要可追溯（6.11）',
+      pass: exportOk,
+      reason: latestExport ? `导出包 ${latestExport.id}（摘要 ${String(latestExport.export_sha256).slice(0, 12)}…）`
+        : '尚未生成正式导出包（预览态不可递交）',
+      source: latestExport ? { type: 'export_packages', id: latestExport.id } : null },
     { key: 'registration', label: '报名已完成，保证金按招标要求已缴',
       pass: regOk,
       reason: !reg ? '无报名台账' : reg.registration_status !== 'registered' ? '报名未完成' : '报名完成且保证金已按金额要求缴纳',
@@ -71,11 +90,42 @@ function computeReadiness(domain, orgId, projectId) {
       reason: files.length ? `可计算哈希文件 ${files.length} 项` : '无可计算 SHA-256 的文件',
       source: files.length ? { type: 'files', ids: files.map((f) => f.id) } : null },
     { key: 'no_duplicate', label: '逐项目二次确认凭据有效且未重复递交',
-      pass: !caSubmitted && !packet,
-      reason: caSubmitted || packet ? '该项目已存在递交确认或递交包，禁止重复递交' : '未重复递交',
+      pass: !submitted,
+      reason: submitted ? '该项目已递交/归档，无需重复递交' : '未重复递交',
       source: caSubmitted ? { type: 'ca_submissions', id: caSubmitted.id } : packet ? { type: 'submission_packets', id: packet.id } : null },
   ];
-  return { project_id: projectId, ready: checks.every((c) => c.pass), checks };
+  return {
+    project_id: projectId, ready: checks.every((c) => c.pass), submitted,
+    packet_status: packet ? packet.status : null,
+    latest_check_id: latestCheck ? latestCheck.id : null,
+    latest_export_id: latestExport ? latestExport.id : null,
+    checks,
+  };
+}
+
+/** 由正式导出包构建递交清单：标书正本 / 章节 / 报价 / 参数响应 / 证据索引 / 附件 */
+function buildPacketItems(project, exp) {
+  const items = [];
+  items.push({
+    name: `${project.name}-投标文件正本（结构化清单 v${exp.version}）`, category: 'bid_document',
+    sha256: exp.export_sha256, size: null, source: { type: 'export_packages', id: exp.id },
+  });
+  for (const vol of (exp.directory_tree || [])) {
+    for (const node of (vol.children || [])) {
+      if (node.type === 'quote') {
+        items.push({ name: node.name, category: 'quote', sha256: node.sha256, size: null, source: { type: 'quotes', id: node.source_id } });
+      } else if (node.type === 'section') {
+        items.push({ name: `标书章节：${node.name}`, category: 'section', sha256: node.sha256, size: null, source: { type: 'sections', id: node.source_id } });
+      } else if (node.type === 'response_list' || node.type === 'evidence_index') {
+        items.push({ name: node.name, category: node.type, sha256: node.sha256, size: null, source: { type: 'export_packages', id: exp.id } });
+      } else if (node.type === 'attachment_bundle') {
+        for (const f of (exp.indexes && exp.indexes.attachment_index) || []) {
+          items.push({ name: f.name, category: f.category || 'attachment', sha256: f.sha256, size: null, source: { type: 'files', id: f.file_id } });
+        }
+      }
+    }
+  }
+  return items;
 }
 
 function attachDelivery(DomainService) {
@@ -116,12 +166,32 @@ function attachDelivery(DomainService) {
     },
 
     /**
-     * 逐项目 CA 授权递交二次确认留痕。
-     * 前置：项目 5 级审批流第 5 级（CA 授权递交确认）已通过且未终止。
+     * 逐项目 CA 授权递交二次确认（历史入口，已收敛到新递交包流程）。
+     * 内部委托：缺包时自动按 9 项门禁生成递交包，再走二次确认 + 防重 + 留痕。
      */
     confirmCaSubmission({ orgId, projectId, project_id, confirmCode, confirm_code, note = '', packetId, packet_id, actor, requestId }) {
       this.assertPermission(actor, 'delivery:ca_submit_confirm');
       const pid = projectId || project_id;
+      this.store.get('projects', pid, orgId);
+      const code = confirmCode || confirm_code;
+      let packet = packetId || packet_id
+        ? this.store.get('submission_packets', packetId || packet_id, orgId)
+        : this.store.list('submission_packets', orgId).find((p) => p.project_id === pid) || null;
+      if (packet && ['confirmed', 'submitted', 'archived'].includes(packet.status)) {
+        throw fail(ERROR_CODES.INVALID_STATE, '该项目已完成 CA 授权递交二次确认',
+          { existing_id: packet.ca_submission_id || packet.id });
+      }
+      if (!packet) {
+        // 未生成递交包：按新流程自动生成（不满足 9 项门禁时抛出 INVALID_STATE）
+        packet = this.createSubmissionPacket(orgId, { projectId: pid }, actor, requestId);
+      }
+      // 直接写入二次确认记录（避免与 confirmSubmissionPacket 相互调用）
+      return this._recordCaSubmission(orgId, packet, code, note, actor, requestId);
+    },
+
+    /** 内部：写入逐项目 CA 授权递交二次确认记录（审批第 5 级前置 + 防重复） */
+    _recordCaSubmission(orgId, packet, code, note, actor, requestId) {
+      const pid = packet.project_id;
       const project = this.store.get('projects', pid, orgId);
       const apr = this.store.list('approvals', orgId).find((a) => a.project_id === pid);
       if (!apr) {
@@ -135,17 +205,13 @@ function attachDelivery(DomainService) {
       if (dup) {
         throw fail(ERROR_CODES.INVALID_STATE, '该项目已完成 CA 授权递交二次确认', { existing_id: dup.id });
       }
-      const code = confirmCode || confirm_code;
-      if (!code || !String(code).trim()) {
-        throw fail(ERROR_CODES.INVALID_ARGUMENT, '二次确认凭据（confirmCode）必填');
-      }
       const e = createEntity({
         prefix: 'cas', orgId, status: 'confirmed', createdBy: actor.id,
         data: {
           project_id: pid, project_name: project.name,
           approval_id: apr.id, approval_step: 5,
-          packet_id: packetId || packet_id || null,
-          confirm_code: String(code).trim(), note,
+          packet_id: packet.id,
+          confirm_code: String(code).trim(), note: note || '',
           confirmed_by: actor.id, confirmed_at: now(),
           submission_mode: 'authorized_manual',
           compliance_note: 'CA 介质不云端托管，由授权人线下操作平台递交，system 仅留痕',
@@ -153,7 +219,7 @@ function attachDelivery(DomainService) {
       });
       this.store.insert('ca_submissions', e);
       this.store.audit({ orgId, actor: actor.id, action: 'ca_submission_confirm', targetType: 'ca_submissions',
-        targetId: e.id, after: { project_id: pid, confirm_code: e.confirm_code, approval_id: apr.id }, requestId });
+        targetId: e.id, after: { project_id: pid, confirm_code: e.confirm_code, approval_id: apr.id, packet_id: packet.id }, requestId });
       return e;
     },
 
@@ -346,13 +412,14 @@ function attachDelivery(DomainService) {
           { failed: failed.map((c) => ({ key: c.key, reason: c.reason })) });
       }
       const checkMap = Object.fromEntries(readiness.checks.map((c) => [c.key, c.source]));
-      const files = this.store.list('files', orgId).filter((f) => f.project_id === pid && f.sha256)
-        .sort((a, b) => String(a.id).localeCompare(String(b.id)));
-      const items = files.map((f) => ({
-        file_id: f.id, name: f.name, category: f.category || null,
-        sha256: f.sha256, size: f.size || null, source: { type: 'files', id: f.id },
+      const expId = checkMap.export_ready && checkMap.export_ready.id;
+      const exp = this.store.get('export_packages', expId, orgId);
+      const items = buildPacketItems(project, exp);
+      // 清单指纹绑定导出摘要 export_sha256：递交包与正式导出物一一对应、可追溯
+      const manifest_sha256 = sha256(JSON.stringify({
+        export_package_id: exp.id, export_sha256: exp.export_sha256,
+        items: items.map((i) => [i.name, i.category, i.sha256]),
       }));
-      const manifest_sha256 = sha256(JSON.stringify(items.map((i) => [i.file_id, i.name, i.sha256])));
       const e = createEntity({
         prefix: 'spk', orgId, status: 'preparing', createdBy: actor.id,
         data: {
@@ -361,6 +428,8 @@ function attachDelivery(DomainService) {
           quote_id: (checkMap.quote_frozen && checkMap.quote_frozen.id) || null,
           registration_id: (checkMap.registration && checkMap.registration.id) || null,
           ca_ledger_id: (checkMap.ca_valid && checkMap.ca_valid.id) || null,
+          export_package_id: exp.id, export_sha256: exp.export_sha256,
+          check_report_id: (checkMap.check_passed && checkMap.check_passed.id) || null,
           items, manifest_sha256, checklist: [...SUBMISSION_CHECKLIST],
           readiness, confirm_code: null, confirmed_by: null, confirmed_at: null,
           receipt_id: null, note: note || null,
@@ -444,6 +513,9 @@ function attachDelivery(DomainService) {
       const next = this.store.update('submission_packets', id, orgId,
         { status: 'submitted', receipt_id: receipt.id },
         { actor: actor.id, transitionKind: 'submission_packet', requestId });
+      // 回执登记即视为已递交：项目状态推进至 submitted
+      this.advanceProjectStatus(orgId, packet.project_id, 'submitted', actor, requestId,
+        ['exported', 'preparing', 'compiling', 'pending_review', 'pending_final', 'frozen', 'active', 'draft']);
       this.store.audit({ orgId, actor: actor.id, action: 'submission_receipt_register',
         targetType: 'submission_receipts', targetId: receipt.id,
         after: { packet_id: id, platform_receipt_no: receipt.platform_receipt_no,
@@ -469,6 +541,8 @@ function attachDelivery(DomainService) {
         if (p.status === 'submitted') {
           packet = this.store.update('submission_packets', p.id, orgId, { status: 'archived' },
             { actor: actor.id, transitionKind: 'submission_packet', requestId });
+          // 回执复核归档：项目状态推进至已归档
+          this.advanceProjectStatus(orgId, p.project_id, 'archived', actor, requestId, ['submitted', 'exported']);
         } else {
           packet = p;
         }

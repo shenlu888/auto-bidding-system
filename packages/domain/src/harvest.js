@@ -247,8 +247,39 @@ function attachHarvest(DomainService) {
       return e;
     },
 
-    /** 人工决议：participate=参与 / drop=放弃，仅记录结论，不自动立项 */
-    confirmFeasibility(orgId, id, { decision, note } = {}, actor, requestId) {
+    /** 商机一键立项：继承标题/预算/截止/平台/区域/采购方式，双向写入 opportunity_id / project_id */
+    convertOpportunity(orgId, opportunityId, options = {}, actor, requestId) {
+      this.assertPermission(actor, 'opportunity:convert');
+      const opp = this.store.get('opportunities', opportunityId, orgId);
+      if (opp.project_id) {
+        const existing = (this.store.state.projects || {})[opp.project_id];
+        if (existing && !existing.deleted && existing.org_id === orgId) return existing;
+      }
+      const name = String(options.name || opp.title || '').trim();
+      if (!name) throw fail(ERROR_CODES.INVALID_ARGUMENT, '商机标题为空，无法立项');
+      const budget = Number(opp.budget) || 0;
+      const project = this.createProject({
+        orgId, name,
+        code: options.code || `OPP-${String(opp.notice_no || opportunityId).replace(/[^A-Za-z0-9]/g, '').slice(-12) || '001'}`,
+        source: options.source || `商机转化:${opp.platform || '公开采集'}`,
+        owner: options.owner || actor.id,
+        opportunity_id: opp.id,
+        budget, budget_limit: budget > 0 ? budget : null,
+        deadline: opp.deadline || null, platform: opp.platform || '', region: opp.region || '',
+        procurement_method: opp.procurement_method || '', eval_method: opp.eval_method || '',
+        viaOpportunity: true, actor, requestId,
+      });
+      const active = this.advanceProjectStatus(orgId, project.id, 'active', actor, requestId, ['draft']) || project;
+      this.store.update('opportunities', opp.id, orgId,
+        { project_id: active.id, status: 'converted', converted_at: now() },
+        { actor: actor.id, transitionKind: 'opportunity', requestId });
+      this.store.audit({ orgId, actor: actor.id, action: 'opportunity_convert', targetType: 'opportunities',
+        targetId: opp.id, after: { project_id: active.id, name: active.name, budget }, requestId });
+      return active;
+    },
+
+    /** 人工决议：participate=参与并默认一键立项 / drop=放弃；仅记录结论，不自动替代决策 */
+    confirmFeasibility(orgId, id, { decision, note, create_project, createProject } = {}, actor, requestId) {
       this.assertPermission(actor, 'harvest:confirm');
       if (!['participate', 'drop'].includes(decision)) {
         throw fail(ERROR_CODES.INVALID_ARGUMENT, '决议必须为 participate 或 drop');
@@ -258,11 +289,17 @@ function attachHarvest(DomainService) {
         throw fail(ERROR_CODES.INVALID_STATE, '该甄选结论已决议，不可重复确认', { status: cur.status });
       }
       const to = decision === 'participate' ? 'confirmed' : 'waived';
-      const e = this.store.update('feasibility_checks', id, orgId,
-        { status: to, decision, decision_note: note || '', confirmed_by: actor.id, confirmed_at: now() },
+      let project = null;
+      const autoCreate = (create_project !== undefined ? create_project : createProject) !== false;
+      if (decision === 'participate' && autoCreate) {
+        project = this.convertOpportunity(orgId, cur.opportunity_id, {}, actor, requestId);
+      }
+      const patch = { status: to, decision, decision_note: note || '', confirmed_by: actor.id, confirmed_at: now() };
+      if (project) patch.project_id = project.id;
+      const e = this.store.update('feasibility_checks', id, orgId, patch,
         { actor: actor.id, transitionKind: 'feasibility_check', requestId });
       this.store.audit({ orgId, actor: actor.id, action: 'feasibility_confirm', targetType: 'feasibility_checks',
-        targetId: id, after: { decision, status: to }, requestId });
+        targetId: id, after: { decision, status: to, project_id: project ? project.id : null }, requestId });
       return e;
     },
 

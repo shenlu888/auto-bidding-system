@@ -136,7 +136,8 @@ test('6.13 统计与管理驾驶舱：指标口径与四张报表（只读）', 
   assert.equal(JSON.stringify(d.store.state), before, '驾驶舱必须只读');
 
   assert.equal(m.kpis.project_count, 1);
-  assert.equal(m.kpis.stage_distribution.draft, 1);
+  // 项目状态随流程自动推进：冻结报价 → preparing，正式导出 → exported
+  assert.equal(m.kpis.stage_distribution.exported, 1);
   assert.equal(m.kpis.overdue_tasks, 1);
   assert.equal(m.kpis.parse_success_rate, 0);
   assert.equal(m.kpis.element_confirm_rate > 0, true);

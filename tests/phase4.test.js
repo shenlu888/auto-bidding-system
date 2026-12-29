@@ -29,7 +29,8 @@ function buildCleanProject(d) {
     items: [{ name: '喷绘布', spec_craft: '520g', qty: 10, unit: '平方米', unit_cost: 18 }], actor: admin });
   d.confirmQuote('org_demo', d.finalizeQuote('org_demo', q.id, {}, admin).id, admin);
   d.freezeQuote('org_demo', q.id, admin);
-  const sec = d.generateSection({ orgId: 'org_demo', projectId: p.id, chapter: '资格响应', mode: 'strict', actor: admin });
+  const sec = d.generateSection({ orgId: 'org_demo', projectId: p.id, chapter: '资格响应', mode: 'strict',
+    evidenceIds: [ev.id], actor: admin });
   d.reviewSection('org_demo', sec.id, 'confirm', admin);
   d.initApproval('org_demo', p.id, admin);
   for (let i = 1; i <= 5; i++) d.decideApproval('org_demo', p.id, { step: i, decision: 'approve' }, admin);

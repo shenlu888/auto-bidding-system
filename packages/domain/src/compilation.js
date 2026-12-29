@@ -10,6 +10,17 @@ const { now, fail, ERROR_CODES } = require('../../shared/src');
 const { isExpired } = require('./company');
 
 const GENERATION_MODES = Object.freeze(['strict', 'draft', 'skeleton']);
+const PLACEHOLDER_RE = /\{\{[^}]+\}\}|\[待填\]|待补充|TODO/;
+
+/** 章节是否允许人工确认：仅结构模式、无证据、含占位项或占位正文的章节一律禁止确认 */
+function sectionConfirmBlocker(s) {
+  if (!s) return '章节不存在';
+  if (s.mode === 'skeleton' || s.generation_status === 'skeleton') return '仅结构模式章节需补充正文与证据后重新生成';
+  if (s.generation_status === 'needs_evidence' || !(s.citations || []).length) return '严格引用章节缺少有效证据引用，请选择证据后重新生成';
+  if (s.pending_items && s.pending_items.length) return `章节存在待确认项：${s.pending_items.join('、')}`;
+  if (PLACEHOLDER_RE.test(String(s.body || ''))) return '章节正文含未确认占位内容，请补充有效证据后重新生成';
+  return null;
+}
 
 // 5 级人工审批流（顺序执行，驳回即终止）
 const APPROVAL_STEPS = Object.freeze([
@@ -89,37 +100,60 @@ function generateSectionContent({ chapter, elements = [], evidence = [], mode = 
 
 function attachCompilation(DomainService) {
   Object.assign(DomainService.prototype, {
-    /** 生成标书章节草稿（商务标/技术标），严格引用模式禁止虚构 */
-    generateSection({ orgId, projectId, chapter, mode = 'strict', evidenceIds = [], actor, requestId }) {
+    /** 生成标书章节草稿（商务标/技术标），严格引用模式禁止虚构；证据可来自 7 张公司资料表与企业知识库 */
+    generateSection({ orgId, projectId, project_id, chapter, mode = 'strict', evidenceIds, evidence_ids, knowledgeIds, knowledge_ids, actor, requestId }) {
       this.assertPermission(actor, 'section:create');
-      this.store.get('projects', projectId, orgId);
-      const elements = this.store.list('elements', orgId).filter((e) => e.project_id === projectId);
-      const tables = ['company_qualification', 'company_performance', 'company_equipment', 'company_case_assets', 'company_profile'];
+      const pid = projectId || project_id;
+      this.store.get('projects', pid, orgId);
+      const evIds = evidenceIds || evidence_ids || [];
+      const knIds = knowledgeIds || knowledge_ids || [];
+      const elements = this.store.list('elements', orgId).filter((e) => e.project_id === pid);
+      const tables = ['company_profile', 'company_qualification', 'company_equipment', 'company_performance',
+        'company_price_history', 'company_material_cost', 'company_case_assets'];
       const evidence = [];
-      for (const id of (evidenceIds || [])) {
+      for (const id of (evIds || [])) {
         const found = tables.map((t) => ({ table: t, rec: (this.store.state[t] || {})[id] }))
           .find((x) => x.rec && x.rec.org_id === orgId && !x.rec.deleted);
-        if (found) evidence.push(found.rec);
+        if (found) evidence.push({ ...found.rec, __table: found.table, __kind: 'company' });
+      }
+      for (const id of (knIds || [])) {
+        const rec = (this.store.state.knowledge || {})[id];
+        if (rec && rec.org_id === orgId && !rec.deleted) {
+          // 过期知识禁止引用：仅纳入状态有效且未过有效期的条目
+          if (rec.status !== 'expired' && !rec.expired && !isExpired(rec.valid_until)) {
+            evidence.push({ ...rec, __table: 'knowledge', __kind: 'knowledge' });
+          }
+        }
       }
       const content = generateSectionContent({ chapter, elements, evidence, mode });
       const e = createEntity({
         prefix: 'sec', orgId, status: 'draft', createdBy: actor.id,
         data: {
-          project_id: projectId, ...content,
-          evidence_ids: evidenceIds || [],
+          project_id: pid, ...content,
+          evidence_ids: evIds || [],
+          knowledge_ids: knIds || [],
           generated_by: actor.id, generated_at: now(),
         },
       });
       this.store.insert('sections', e);
       this.store.audit({ orgId, actor: actor.id, action: 'section_generate', targetType: 'sections',
-        targetId: e.id, after: { project_id: projectId, chapter, mode, citations: content.citations.length }, requestId });
+        targetId: e.id, after: { project_id: pid, chapter, mode, citations: content.citations.length }, requestId });
       return e;
     },
 
-    /** 人工复核章节（标记已复核/已确认，留痕） */
+    /** 人工复核章节（标记已复核/已确认，留痕）；无有效证据/含占位项的章节禁止确认 */
     reviewSection(orgId, id, decision, actor, requestId) {
       this.assertPermission(actor, 'section:review');
+      const cur = this.store.get('sections', id, orgId);
       const to = decision === 'reject' ? 'draft' : decision === 'confirm' ? 'confirmed' : 'reviewed';
+      if (to === 'confirmed') {
+        const blockReason = sectionConfirmBlocker(cur);
+        if (blockReason) {
+          throw fail(ERROR_CODES.INVALID_STATE, `章节不可确认：${blockReason}`, {
+            section_id: id, generation_status: cur.generation_status, mode: cur.mode, citations: (cur.citations || []).length,
+          });
+        }
+      }
       return this.store.update('sections', id, orgId,
         { status: to, reviewed_by: actor.id, reviewed_at: now() },
         { actor: actor.id, transitionKind: 'section', requestId });
@@ -194,5 +228,5 @@ function attachCompilation(DomainService) {
 
 module.exports = {
   attachCompilation, GENERATION_MODES, APPROVAL_STEPS,
-  generateSectionContent, buildApprovalSteps,
+  generateSectionContent, buildApprovalSteps, sectionConfirmBlocker, PLACEHOLDER_RE,
 };

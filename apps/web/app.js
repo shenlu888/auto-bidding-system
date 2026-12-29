@@ -712,14 +712,27 @@ document.getElementById('addCompanyRecord').addEventListener('click', async () =
 });
 
 // 智能编制
+document.getElementById('evidencePicker').addEventListener('change', () => {
+  const n = document.querySelectorAll('#evidencePicker .ev-chk:checked').length;
+  const c = document.getElementById('evidenceCount');
+  if (c) c.textContent = `有效证据 ${compileEvidenceCache.length} 条 · 已选 ${n} 条`;
+});
 document.getElementById('genSection').addEventListener('click', async () => {
   const chapter = document.getElementById('chapterTitle').value.trim();
   const project_id = document.getElementById('fileProject').value;
   if (!chapter || !project_id) return toast('请选择项目并填写章节名', true);
+  const mode = document.getElementById('compileMode').value;
+  const checked = [...document.querySelectorAll('#evidencePicker .ev-chk:checked')];
+  const evidence_ids = checked.filter((c) => c.dataset.kind === 'company').map((c) => c.value);
+  const knowledge_ids = checked.filter((c) => c.dataset.kind === 'knowledge').map((c) => c.value);
+  if (mode === 'strict' && evidence_ids.length + knowledge_ids.length === 0) {
+    return toast('严格引用模式须先勾选至少一项有效证据（公司资料表或知识库），禁止无依据编造', true);
+  }
   try {
-    const s = await api('POST', '/sections/generate', { project_id, chapter, mode: document.getElementById('compileMode').value });
+    const s = await api('POST', '/sections/generate', { project_id, chapter, mode, evidence_ids, knowledge_ids });
     document.getElementById('chapterTitle').value = '';
-    toast(`章节已生成：${s.generation_status}（引用 ${s.citations.length} 条）`); await refreshAll();
+    toast(`章节已生成：${s.generation_status}（引用 ${s.citations.length} 条）`);
+    await refreshAll();
   } catch (e) { toast(e.message, true); }
 });
 document.getElementById('sectionsList').addEventListener('click', async (e) => {
@@ -746,7 +759,16 @@ document.getElementById('approvalsList').addEventListener('click', async (e) => 
 });
 
 // ---------- Phase 2 补齐：商务报价测算器（第 5 节） ----------
+function updateEstBudgetHint() {
+  const el = document.getElementById('estBudgetHint');
+  if (!el) return;
+  const p = (window.__projectsCache || []).find((x) => x.id === (currentProject || document.getElementById('fileProject').value));
+  const b = p && (p.budget_limit || p.budget);
+  el.textContent = b ? `当前项目预算 ¥${b}（自动带入预算上限，超出将触发阻断级校验）` : '未关联预算：可在「总预算」填写上限';
+}
+
 async function loadEstimates() {
+  updateEstBudgetHint();
   const rows = (await api('GET', '/quotes')).filter((q) => q.formula_version === 'pricing_v2');
   document.getElementById('estimateList').innerHTML = rows.length ? rows.map((q) => {
     const warnings = (q.warnings || []).map((w) =>
@@ -956,12 +978,17 @@ document.getElementById('checkReadiness').addEventListener('click', async () => 
   if (!pid) return toast('请先选择项目', true);
   try {
     const r = await api('GET', `/projects/${pid}/submission-readiness`);
+    const stateHtml = r.submitted
+      ? `<span class="badge ok">已递交${r.packet_status === 'archived' ? '并归档' : '（待回执/归档）'}</span>`
+      : r.ready ? '<span class="badge ok">全绿 · 可递交</span>' : '<span class="badge err">未通过 · 禁止生成包</span>';
     document.getElementById('readinessBox').innerHTML = `<div class="row"><div class="main-info" style="flex:1;min-width:340px">
-      <b>递交门禁检查 · ${esc(pid)}</b> <span class="badge ${r.ready ? 'ok' : 'err'}">${r.ready ? '全绿 · 可递交' : '未通过 · 禁止生成包'}</span>
-      <div class="meta">${r.checks.map((c) => `<span class="badge ${c.pass ? 'ok' : 'err'}">${c.pass ? '✓' : '✗'} ${esc(c.key)}</span>`).join(' ')}</div>
-      ${r.checks.filter((c) => !c.pass).map((c) => `<div class="note" style="color:var(--red)">${esc(c.label)}：${esc(c.reason)}</div>`).join('')}
+      <b>递交门禁检查 · ${esc(pid)}</b> ${stateHtml}
+      <div class="meta">${r.checks.map((c) => `<span class="badge ${c.pass || (r.submitted && c.key === 'no_duplicate') ? 'ok' : 'err'}">${c.pass ? '✓' : (r.submitted && c.key === 'no_duplicate' ? '✓' : '✗')} ${esc(c.key)}</span>`).join(' ')}</div>
+      ${r.submitted
+    ? '<div class="note" style="color:var(--brand-3)">该项目已完成递交确认，门禁转为正向归档状态；无需重复生成递交包</div>'
+    : r.checks.filter((c) => !c.pass).map((c) => `<div class="note" style="color:var(--red)">${esc(c.label)}：${esc(c.reason)}</div>`).join('')}
     </div></div>`;
-    toast(r.ready ? '7 项门禁全绿，可生成递交包' : `门禁未全绿：${r.checks.filter((c) => !c.pass).length} 项待处理`, !r.ready);
+    toast(r.submitted ? '该项目已递交/归档，无需重复递交' : r.ready ? '9 项门禁全绿，可生成递交包' : `门禁未全绿：${r.checks.filter((c) => !c.pass).length} 项待处理`, !r.ready && !r.submitted);
   } catch (e) { toast(e.message, true); }
 });
 
@@ -1142,6 +1169,7 @@ async function loadAssembly() {
     const actions = [];
     if (p.status === 'previewed') actions.push(`<button data-exp-export="${p.id}" data-can="${gate.can_export ? 1 : 0}">正式导出</button>`);
     if (p.status === 'exported') actions.push(`<button data-exp-archive="${p.id}">归档</button>`);
+    if (p.status === 'exported' || p.status === 'archived') actions.push(`<button data-exp-manifest="${p.id}" class="sub">下载清单 JSON</button>`);
     const tree = (p.directory_tree || []).map((v) =>
       `<div class="meta">${esc(v.name)}：${(v.children || []).map((c) => esc(c.name)).join('、') || '—'}</div>`).join('');
     const diffs = (diff.warnings || []).slice(0, 6).map((w) =>
@@ -1218,8 +1246,8 @@ document.getElementById('exportPackagesList').addEventListener('click', async (e
 // ---------- Phase 4 · 6.13 统计与管理驾驶舱 ----------
 const STAGE_ZH = {
   draft: '草稿', pending_eval: '待评估', evaluating: '评估中', approved: '已立项',
-  compiling: '编制中', pending_review: '待复核', rectifying: '整改中', pending_final: '待最终确认',
-  frozen: '已冻结', exported: '已导出', archived: '已归档', cancelled: '已取消',
+  active: '已立项', preparing: '编制中', compiling: '编制中', pending_review: '待复核', rectifying: '整改中', pending_final: '待最终确认',
+  frozen: '已冻结', exported: '已导出', submitted: '已递交', archived: '已归档', cancelled: '已取消',
 };
 async function loadMetrics() {
   const m = await api('GET', '/management-dashboard');

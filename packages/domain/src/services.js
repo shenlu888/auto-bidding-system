@@ -1,6 +1,6 @@
 'use strict';
 
-const { createEntity } = require('./entity');
+const { createEntity, STATE_MACHINES } = require('./entity');
 const { Store } = require('./store');
 const {
   newId, now, sha256, fail, ERROR_CODES,
@@ -9,7 +9,7 @@ const {
 /** 角色权限矩阵：对齐《开发前准备总文件 V2.0》第 4 章 9 类角色 */
 const BID_LEAD_PERMS = ['project:*', 'file:*', 'parse:*', 'element:*', 'task:*', 'audit:read', 'dashboard:read',
   'opportunity:*', 'ca:*', 'company:*', 'section:*', 'approval:*', 'delivery:*', 'decision:read',
-  'response:*', 'check:*', 'assembly:*', 'harvest:*'];
+  'response:*', 'check:*', 'assembly:*', 'harvest:*', 'knowledge:*'];
 const DEFAULT_PERMISSIONS = Object.freeze({
   platform_admin: ['*'], // 平台管理员：用户/组织/字典/参数/日志，不默认拥有业务编辑权
   org_admin: ['user:*', 'project:read', 'audit:read', 'dashboard:read'], // 组织管理员
@@ -17,10 +17,11 @@ const DEFAULT_PERMISSIONS = Object.freeze({
   commercial_lead: ['project:read', 'file:read', 'file:upload', 'element:*', 'task:*', 'parse:read',
     'opportunity:*', 'ca:evaluate', 'ca:read', 'company:read', 'approval:quote', 'approval:read',
     'delivery:read', 'delivery:registration', 'delivery:opening', 'decision:read',
-    'response:read', 'check:read', 'assembly:read', 'harvest:read', 'harvest:evaluate', 'harvest:run'], // 商务负责人
+    'response:read', 'check:read', 'assembly:read', 'harvest:read', 'harvest:evaluate', 'harvest:run',
+    'knowledge:read'], // 商务负责人
   tech_lead: ['project:read', 'file:read', 'element:read', 'element:confirm', 'task:*', 'parse:read',
     'company:read', 'section:*', 'approval:final', 'approval:read', 'delivery:read', 'decision:read',
-    'response:*', 'check:read', 'check:run', 'assembly:read', 'assembly:build'], // 技术负责人
+    'response:*', 'check:read', 'check:run', 'assembly:read', 'assembly:build', 'knowledge:read'], // 技术负责人
   quote_lead: ['project:read', 'file:read', 'quote:*', 'element:read', 'dashboard:read',
     'company:read', 'approval:quote', 'approval:read', 'delivery:read', 'decision:read',
     'response:read', 'check:read', 'assembly:read'], // 报价负责人
@@ -37,7 +38,8 @@ const DEFAULT_PERMISSIONS = Object.freeze({
   bid_manager: BID_LEAD_PERMS,
   analyst: ['project:read', 'file:read', 'file:upload', 'parse:create', 'parse:read', 'parse:retry',
     'element:read', 'element:confirm', 'task:read', 'opportunity:read', 'company:read',
-    'response:read', 'response:write', 'check:read', 'assembly:read', 'harvest:read', 'harvest:evaluate'],
+    'response:read', 'response:write', 'check:read', 'assembly:read', 'harvest:read', 'harvest:evaluate',
+    'knowledge:read'],
   viewer: ['project:read', 'file:read', 'parse:read', 'element:read', 'opportunity:read', 'company:read',
     'approval:read', 'delivery:read', 'decision:read', 'response:read', 'check:read', 'assembly:read',
     'harvest:read'],
@@ -114,16 +116,38 @@ class DomainService {
   }
 
   // ---------- 项目 ----------
-  createProject({ orgId, name, code, source, owner, actor, requestId }) {
-    this.assertPermission(actor, 'project:create');
+  createProject({ orgId, name, code, source, owner, opportunity_id, opportunityId, budget, budget_limit, budgetLimit,
+    deadline, platform, region, procurement_method, eval_method, viaOpportunity = false, actor, requestId }) {
+    if (!viaOpportunity) this.assertPermission(actor, 'project:create');
     if (!name || !name.trim()) throw fail(ERROR_CODES.INVALID_ARGUMENT, '项目名称必填');
+    const bl = budgetLimit !== undefined ? budgetLimit : budget_limit;
     const e = createEntity({
       prefix: 'prj', orgId, status: 'draft', createdBy: actor.id,
-      data: { name: name.trim(), code: code || '', source: source || '', owner: owner || actor.id },
+      data: {
+        name: name.trim(), code: code || '', source: source || '', owner: owner || actor.id,
+        opportunity_id: opportunityId || opportunity_id || null,
+        budget: budget !== undefined ? Number(budget) || 0 : null,
+        budget_limit: bl !== undefined && bl !== null ? Number(bl) : null,
+        deadline: deadline || null, platform: platform || '', region: region || '',
+        procurement_method: procurement_method || '', eval_method: eval_method || '',
+      },
     });
     this.store.insert('projects', e);
     this.store.audit({ orgId, actor: actor.id, action: 'create', targetType: 'projects', targetId: e.id, requestId });
     return e;
+  }
+
+  /** 内部流程联动：按合法状态机推进项目阶段（不做额外权限校验，由触发动作的权限兜底） */
+  advanceProjectStatus(orgId, projectId, toStatus, actor, requestId, allowedFrom = null) {
+    if (!projectId) return null;
+    const p = this.store.state.projects && this.store.state.projects[projectId];
+    if (!p || p.deleted || p.org_id !== orgId) return null;
+    if (p.status === toStatus) return p;
+    if (allowedFrom && !allowedFrom.includes(p.status)) return p;
+    const allowed = (STATE_MACHINES.project[p.status] || []);
+    if (!allowed.includes(toStatus)) return p;
+    return this.store.update('projects', projectId, orgId, { status: toStatus },
+      { actor: actor ? actor.id : 'system', transitionKind: 'project', requestId });
   }
 
   listProjects(orgId, actor, { status } = {}) {
@@ -263,6 +287,20 @@ class DomainService {
       { actor: actor.id, transitionKind: 'parse_task', requestId });
   }
 
+  /** 读取解析产出的结构化文档（页面/段落/表格/来源定位，严格组织隔离） */
+  getDocument(orgId, id, actor) {
+    this.assertPermission(actor, 'parse:read');
+    return this.store.get('documents', id, orgId);
+  }
+
+  /** 列出项目下的解析文档 */
+  listDocuments(orgId, actor, { projectId } = {}) {
+    this.assertPermission(actor, 'parse:read');
+    let rows = this.store.list('documents', orgId);
+    if (projectId) rows = rows.filter((d) => d.project_id === projectId);
+    return rows.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  }
+
   // ---------- 招标要素（资格/评分/废标/时间节点/风险） ----------
   addElement({ orgId, projectId, kind, title, detail, sourceLocator, actor, requestId }) {
     this.assertPermission(actor, 'element:create');
@@ -347,12 +385,15 @@ class DomainService {
       { actor: actor.id, transitionKind: 'quote', requestId });
   }
 
-  /** 冻结报价：已冻结版本禁止覆盖，只能复制生成新版本（V2.0 5.5） */
+  /** 冻结报价：已冻结版本禁止覆盖，只能复制生成新版本（V2.0 5.5）；项目状态自动推进至编制中 */
   freezeQuote(orgId, id, actor, requestId) {
     this.assertPermission(actor, 'quote:freeze');
-    return this.store.update('quotes', id, orgId,
+    const frozen = this.store.update('quotes', id, orgId,
       { status: 'frozen', frozen_at: now() },
       { actor: actor.id, transitionKind: 'quote', requestId });
+    this.advanceProjectStatus(orgId, frozen.project_id, 'preparing', actor, requestId,
+      ['draft', 'pending_eval', 'evaluating', 'approved', 'active']);
+    return frozen;
   }
 
   getQuote(orgId, id, actor) {

@@ -84,21 +84,30 @@ if (domain.listCaLedger(orgId, actor).length === 0) {
     openingAt: new Date(Date.now() + 3 * 86400000).toISOString(), remindDaysBefore: 1, actor });
   domain.initApproval(orgId, demoProject, actor);
   for (let i = 1; i <= 5; i++) domain.decideApproval(orgId, demoProject, { step: i, decision: 'approve' }, actor);
-  domain.confirmCaSubmission({ orgId, projectId: demoProject, confirmCode: 'CA-DEMO-001',
-    note: '演示授权递交二次确认', actor });
 
-  // Phase 3 · P2 完整演示：门禁全绿 → 递交包 → 二次确认 → 回执登记 → 复核归档
+  // Phase 3 · P2 完整演示（新契约）：9 项门禁全绿 → 递交包 → 二次确认 → 回执登记 → 复核归档
   const p2Project = created[3];
+  for (const el of domain.listElements(orgId, actor, { projectId: p2Project })) {
+    if (el.status !== 'confirmed') domain.confirmElement(orgId, el.id, 'approve', actor);
+  }
+  const p2Evidence = domain.listCompanyRecords(orgId, 'company_qualification', actor)[0];
   const q = domain.estimateQuote({ orgId, projectId: p2Project, target_margin: 0.3,
     items: [{ name: '喷绘布', spec_craft: '520g', qty: 10, unit: '平方米', unit_cost: 18 }], actor });
   domain.confirmQuote(orgId, domain.finalizeQuote(orgId, q.id, {}, actor).id, actor);
   domain.freezeQuote(orgId, q.id, actor);
-  const sec = domain.generateSection({ orgId, projectId: p2Project, chapter: '资格响应', mode: 'strict', actor });
+  const sec = domain.generateSection({ orgId, projectId: p2Project, chapter: '资格响应', mode: 'strict',
+    evidenceIds: p2Evidence ? [p2Evidence.id] : [], actor });
   domain.reviewSection(orgId, sec.id, 'confirm', actor);
   const reg2 = domain.addRegistration({ orgId, projectId: p2Project, deposit_amount: 0, actor });
   domain.transitionRegistration(orgId, reg2.id, 'registered', {}, actor);
   domain.initApproval(orgId, p2Project, actor);
   for (let i = 1; i <= 5; i++) domain.decideApproval(orgId, p2Project, { step: i, decision: 'approve' }, actor);
+  // 6.12 导出前检查 → 人工复核 → 6.11 正式导出：补齐递交门禁中的检查与导出两项
+  const p2Check = domain.runPreExportCheck(orgId, { projectId: p2Project }, actor);
+  if (p2Check.can_export) domain.reviewCheckReport(orgId, p2Check.id, { decision: 'approve' }, actor);
+  else console.log(`[seed] p2 check blocked: ${JSON.stringify(p2Check.counts)} ${JSON.stringify(p2Check.findings.filter((f) => f.level === 'blocking').map((f) => f.code + ':' + f.message))}`);
+  const p2Pkg = domain.buildExportPackage(orgId, { projectId: p2Project, note: 'P2 递交演示正式导出' }, actor);
+  domain.exportExportPackage(orgId, p2Pkg.id, { confirm_code: 'EXP-P2-DEMO-001' }, actor);
   const readiness = domain.getSubmissionReadiness(orgId, { projectId: p2Project }, actor);
   if (readiness.ready) {
     const pkt = domain.createSubmissionPacket(orgId, { projectId: p2Project }, actor);
@@ -109,13 +118,15 @@ if (domain.listCaLedger(orgId, actor).length === 0) {
     }, actor);
     domain.verifySubmissionReceipt(orgId, receipt.id, { decision: 'approve' }, actor);
     console.log(`[seed] phase3 P2 packet ${pkt.id} -> archived (readiness ${readiness.checks.length}/${readiness.checks.length})`);
+  } else {
+    console.log(`[seed] phase3 P2 readiness not ready: ${JSON.stringify(readiness.checks.filter((c) => !c.pass).map((c) => c.key))}`);
   }
-  console.log('[seed] phase3 samples: 2 CA ledger, 1 registration, 1 bid opening, 1 CA submission');
+  console.log('[seed] phase3 samples: 2 CA ledger, 2 registrations, 1 bid opening, 1 CA submission');
 }
 
 // Phase 4 演示样本（6.9 参数响应与偏离表 + 6.12 导出前检查门禁）
 if (domain.listParamResponses(orgId, actor).length === 0) {
-  const p4Project = created[3];
+  const p4Project = created[4];
   const evidence = domain.listCompanyRecords(orgId, 'company_qualification', actor)[0];
   const samples = [
     { param_code: 'T-01', param_name: '喷绘布克重', requirement: '≥300 g/m²', response_value: '320',
@@ -139,8 +150,8 @@ if (domain.listParamResponses(orgId, actor).length === 0) {
   console.log(`[seed] phase4 check report: ${chk.id} status=${chk.status} can_export=${chk.can_export} blocking=${chk.counts.blocking}`);
 }
 
-// Phase 4 · 6.11 文件组装与导出演示样本（幂等：仅当导出包为空时写入）
-if (domain.listExportPackages(orgId, actor).length === 0) {
+// Phase 4 · 6.11 文件组装与导出演示样本（幂等：按演示项目编码判重）
+if (!domain.listProjects(orgId, actor).some((x) => x.code === 'DEMO-611-001')) {
   const clean = domain.createProject({ orgId, name: '6.11 组装导出演示（门禁全绿）', code: 'DEMO-611-001', actor });
   domain.uploadFile({ orgId, projectId: clean.id, name: '招标文件.pdf', category: 'tender_doc', content: 'clean-demo', actor });
   domain.addElement({ orgId, projectId: clean.id, kind: 'qualification', title: '具备有效营业执照', actor });
@@ -164,7 +175,7 @@ if (domain.listExportPackages(orgId, actor).length === 0) {
   const pkg = domain.buildExportPackage(orgId, { projectId: clean.id, note: '演示全绿组装导出' }, actor);
   const exported = domain.exportExportPackage(orgId, pkg.id, { confirm_code: 'EXP-DEMO-001' }, actor);
   domain.archiveExportPackage(orgId, exported.id, actor);
-  const blockedPreview = domain.buildExportPackage(orgId, { projectId: created[3],
+  const blockedPreview = domain.buildExportPackage(orgId, { projectId: created[5],
     note: '差异报告演示（门禁未放行，禁止导出）' }, actor);
   console.log(`[seed] phase4 6.11 export: ${pkg.id} -> ${exported.status} (nodes ${pkg.stats.nodes}, evidence ${pkg.stats.evidence}); blocked preview ${blockedPreview.id} can_export=${blockedPreview.gate.can_export}`);
 }

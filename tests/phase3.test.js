@@ -21,6 +21,25 @@ function setupQuoteBasis(d) {
     sourceFile: '历史报价单.pdf', sourcePage: 2, actor: admin });
 }
 
+/** 走完 9 项递交门禁前置链路：冻结报价 → 证据章节确认 → 检查复核 → 正式导出 */
+function completeSubmissionChain(d, projectId) {
+  const rec = d.addCompanyRecord({ orgId: 'org_demo', table: 'company_material_cost',
+    data: { material_name: '喷绘布', spec: '520g', unit: '平方米', unit_cost: 18 },
+    sourceFile: '材料采购单.pdf', sourcePage: 1, actor: admin });
+  const q = d.estimateQuote({ orgId: 'org_demo', projectId,
+    items: [{ name: '喷绘布', spec_craft: '520g', qty: 10, unit: '平方米', unit_cost: 18 }], actor: admin });
+  d.confirmQuote('org_demo', d.finalizeQuote('org_demo', q.id, {}, admin).id, admin);
+  d.freezeQuote('org_demo', q.id, admin);
+  const sec = d.generateSection({ orgId: 'org_demo', projectId, chapter: '资格响应', mode: 'strict',
+    evidenceIds: [rec.id], actor: admin });
+  d.reviewSection('org_demo', sec.id, 'confirm', admin);
+  const chk = d.runPreExportCheck('org_demo', { projectId }, admin);
+  d.reviewCheckReport('org_demo', chk.id, { decision: 'approve' }, admin);
+  const exp = d.buildExportPackage('org_demo', { projectId }, admin);
+  d.exportExportPackage('org_demo', exp.id, { confirm_code: 'EXP-P3-001' }, admin);
+  return { rec, q, sec, chk, exp };
+}
+
 test('报价测算器：建议单价=成本×(1+毛利率)、历史区间、下浮率、来源可追溯、附加费', () => {
   const d = new DomainService(tmpDir());
   setupQuoteBasis(d);
@@ -162,12 +181,19 @@ test('CA 台账与逐项目递交二次确认：审批第 5 级前置、防重�
   assert.equal(led2.cost, 300);
 
   const p1 = d.createProject({ orgId: 'org_demo', name: '递交项目', actor: admin });
+  d.uploadFile({ orgId: 'org_demo', projectId: p1.id, name: '招标文件.pdf', category: 'tender_doc', content: 'demo', actor: admin });
   d.initApproval('org_demo', p1.id, admin);
   assert.throws(() => d.confirmCaSubmission({ orgId: 'org_demo', projectId: p1.id, confirmCode: 'CA-001', actor: admin }),
     (e) => e.code === ERROR_CODES.INVALID_STATE);
   for (let i = 1; i <= 5; i++) {
     d.decideApproval('org_demo', p1.id, { step: i, decision: 'approve' }, admin);
   }
+  // 新契约：仅 5 级审批通过不足以递交；9 项门禁（冻结报价/章节/检查复核/正式导出/报名）未全绿时阻断
+  assert.throws(() => d.confirmCaSubmission({ orgId: 'org_demo', projectId: p1.id, confirmCode: 'CA-001', actor: admin }),
+    (e) => e.code === ERROR_CODES.INVALID_STATE && e.message.includes('门禁未全绿'));
+  completeSubmissionChain(d, p1.id);
+  const reg = d.addRegistration({ orgId: 'org_demo', projectId: p1.id, deposit_amount: 0, actor: admin });
+  d.transitionRegistration('org_demo', reg.id, 'registered', {}, admin);
   const sub = d.confirmCaSubmission({ orgId: 'org_demo', projectId: p1.id,
     confirmCode: 'CA-2026-001', note: '授权人线下递交', actor: admin });
   assert.equal(sub.status, 'confirmed');
@@ -231,7 +257,9 @@ test('Phase 3 HTTP API：报价测算/定稿、决策卡片、CA 递交、报名
   try {
     const proj = await post('/api/v1/projects', { name: 'API Phase 3 项目' });
     const pid = proj.data.id;
-    await post('/api/v1/company/company_material_cost', {
+    await post('/api/v1/files', { project_id: pid, name: '招标文件.pdf', category: 'tender_doc', content: 'demo' });
+    await post('/api/v1/ca-ledger', { platform: '合肥优质采', region: '安徽合肥', scope: '全平台' });
+    const rec = await post('/api/v1/company/company_material_cost', {
       data: { material_name: '喷绘布', unit_cost: 18 }, sourceFile: '材料采购单.pdf', sourcePage: 1,
     });
     const est = await post('/api/v1/quotes/estimate', {
@@ -252,12 +280,26 @@ test('Phase 3 HTTP API：报价测算/定稿、决策卡片、CA 递交、报名
     }, viewerHeaders);
     assert.equal(forViewer.code, ERROR_CODES.FORBIDDEN);
 
+    // 证据章节（严格引用）→ 报名 → 5 级审批 → 检查复核 → 正式导出：满足 9 项递交门禁
+    const sec = await post('/api/v1/sections/generate', {
+      project_id: pid, chapter: '资格响应', mode: 'strict', evidence_ids: [rec.data.id],
+    });
+    assert.equal(sec.code, 'OK');
+    assert.equal((await post(`/api/v1/sections/${sec.data.id}/review`, { decision: 'confirm' })).data.status, 'confirmed');
+    const reg = await post('/api/v1/registrations', { project_id: pid, deposit_amount: 1000 });
+    await post(`/api/v1/registrations/${reg.data.id}/transition`, { status: 'registered' });
+    await post(`/api/v1/registrations/${reg.data.id}/transition`, { status: 'deposit_paid' });
     await post('/api/v1/approvals/init', { project_id: pid });
     for (let i = 1; i <= 5; i++) await post(`/api/v1/approvals/${pid}/decide`, { step: i, decision: 'approve' });
+    const chk = await post('/api/v1/check-reports', { project_id: pid });
+    assert.equal(chk.code, 'OK');
+    assert.equal(chk.data.can_export, true);
+    await post(`/api/v1/check-reports/${chk.data.id}/review`, { decision: 'approve' });
+    const exp = await post('/api/v1/export-packages', { project_id: pid });
+    assert.equal((await post(`/api/v1/export-packages/${exp.data.id}/export`, { confirm_code: 'API-EXP-001' })).data.status, 'exported');
+
     const sub = await post('/api/v1/ca-submissions/confirm', { project_id: pid, confirm_code: 'API-CA-001' });
     assert.equal(sub.data.status, 'confirmed');
-    const reg = await post('/api/v1/registrations', { project_id: pid, deposit_amount: 1000 });
-    assert.equal((await post(`/api/v1/registrations/${reg.data.id}/transition`, { status: 'registered' })).data.status, 'registered');
     const opn = await post('/api/v1/bid-openings', {
       project_id: pid, opening_at: new Date(Date.now() + 86400000).toISOString(), remind_days_before: 2,
     });

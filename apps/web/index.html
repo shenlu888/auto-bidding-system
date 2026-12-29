@@ -177,6 +177,7 @@
           <input id="estDeliveryRate" type="number" placeholder="配送费率" style="width:100px">
           <input id="estSamplingFee" type="number" placeholder="打样费(元)" style="width:100px">
           <span class="note">S 半自动测算 → H 授权人定稿 → 进入审批流第 2 步；来源与公式版本全程留痕</span>
+          <span class="note" id="estBudgetHint"></span>
         </div>
         <div id="estimateList" class="list"></div>
       </section>
@@ -286,7 +287,12 @@
           <input id="chapterTitle" placeholder="章节（如 资格响应 / 实施方案 / 商务响应）">
           <select id="compileMode"><option value="strict">严格引用模式</option><option value="draft">扩展草拟模式</option><option value="skeleton">仅结构模式</option></select>
           <button id="genSection">生成章节草稿</button>
+          <span class="note" id="evidenceHint">严格引用模式须勾选至少一项有效证据（7 张公司资料表 / 企业知识库），过期知识禁止引用</span>
         </div>
+        <details class="evidence-box" id="evidenceBox" open>
+          <summary>选择证据（7 张资料表 + 企业知识库，可多选）<span class="meta" id="evidenceCount">加载中…</span></summary>
+          <div id="evidencePicker" class="evidence-picker"></div>
+        </details>
         <div id="sectionsList" class="list"></div>
       </section>
 
@@ -301,11 +307,11 @@
       <section id="panel-delivery" class="panel">
         <div class="bar"><span class="note">P2 · 合肥优质采 CA 授权递交对接（系统编排 + 授权人本地插 KEY 递交，CA 不云端托管）</span></div>
         <div class="bar">
-          <button id="checkReadiness">① 检查当前项目递交门禁（7 项）</button>
+          <button id="checkReadiness">① 检查当前项目递交门禁（9 项）</button>
           <button id="createPacket">② 生成递交包</button>
           <input id="packetConfirmCode" placeholder="逐项目二次确认凭据（如 CA-2026-001）">
           <button id="confirmPacket">③ 二次确认</button>
-          <span class="note">门禁全绿 → 生成包(清单+指纹+指引) → 二次确认 → 本地插 KEY 递交 → 回执登记 → 复核归档</span>
+          <span class="note">9 项门禁（含 6.12 检查复核 + 6.11 正式导出）全绿 → 生成包(导出物清单+指纹+指引) → 二次确认 → 本地插 KEY 递交 → 回执登记 → 复核归档</span>
         </div>
         <div id="readinessBox" class="list"></div>
         <div id="submissionPacketsList" class="list"></div>
@@ -322,9 +328,7 @@
         </div>
         <div id="caLedgerList" class="list"></div>
         <div class="bar">
-          <span class="note">逐项目 CA 授权递交二次确认（须审批第 5 级通过；CA 介质不云端托管）</span>
-          <input id="caConfirmCode" placeholder="二次确认凭据（如 CA-2026-001）">
-          <button id="confirmCaSubmit">二次确认并留痕</button>
+          <span class="note">逐项目 CA 授权递交记录（统一由上方「生成递交包 → 二次确认」流程产生，旧独立入口已收敛）</span>
         </div>
         <div id="caSubmissionsList" class="list"></div>
         <div class="bar">

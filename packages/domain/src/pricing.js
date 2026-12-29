@@ -170,10 +170,30 @@ function attachPricing(DomainService) {
       unit_limit = null, budget_limit = null, tax_rate = 0.13, actor, requestId }) {
       this.assertPermission(actor, 'quote:create');
       const pid = projectId || project_id;
-      this.store.get('projects', pid, orgId);
+      const project = this.store.get('projects', pid, orgId);
       if (!Array.isArray(items) || items.length === 0) {
         throw fail(ERROR_CODES.INVALID_ARGUMENT, '报价清单不得为空');
       }
+      // 预算上限解析优先级：显式入参 → 项目 budget_limit → 关联商机 budget → 项目 budget
+      let resolvedBudget = budget_limit !== null && budget_limit !== undefined ? Number(budget_limit) : null;
+      let budgetSource = resolvedBudget !== null ? 'explicit' : null;
+      if (resolvedBudget === null) {
+        const oppId = opportunityId || opportunity_id || project.opportunity_id;
+        const opp = oppId && this.store.state.opportunities ? this.store.state.opportunities[oppId] : null;
+        const candidates = [
+          ['project_budget_limit', project.budget_limit],
+          ['opportunity_budget', opp && opp.budget],
+          ['project_budget', project.budget],
+        ];
+        for (const [src, val] of candidates) {
+          if (val !== null && val !== undefined && Number(val) > 0) {
+            resolvedBudget = Number(val);
+            budgetSource = src;
+            break;
+          }
+        }
+      }
+      const budgetLimit = resolvedBudget;
       if (!PRICING_MODES.includes(mode)) {
         throw fail(ERROR_CODES.INVALID_ARGUMENT, `未知测算模式：${mode}`);
       }
@@ -203,10 +223,10 @@ function attachPricing(DomainService) {
         warnings.push({ level: 'blocking', code: 'ARITHMETIC_MISMATCH', item: '(整单)',
           message: '算术一致性校验失败' });
       }
-      const overBudget = budget_limit !== null && budget_limit !== undefined && total > Number(budget_limit);
+      const overBudget = budgetLimit !== null && total > budgetLimit;
       if (overBudget) {
         warnings.push({ level: 'blocking', code: 'OVER_BUDGET', item: '(整单)',
-          message: `含税总价 ¥${total} 超过预算 ¥${budget_limit}` });
+          message: `含税总价 ¥${total} 超过预算 ¥${budgetLimit}` });
       }
       lines.forEach((l) => { l.over_budget = overBudget; });
       const hasBlocking = warnings.some((w) => w.level === 'blocking');
@@ -215,13 +235,14 @@ function attachPricing(DomainService) {
         prefix: 'quote', orgId, status: 'calculating', createdBy: actor.id,
         data: {
           project_id: pid,
-          opportunity_id: opportunityId || opportunity_id || null,
+          opportunity_id: opportunityId || opportunity_id || project.opportunity_id || null,
           mode, target_margin: targetMargin, framework_discount: frameworkDiscount,
           formula_version: FORMULA_VERSION, tax_rate: rate, discount: frameworkDiscount,
           lines, extra_fee_items: fees,
           material_subtotal: materialSubtotal, fee_subtotal: feeSubtotal,
           subtotal, tax, total,
-          unit_limit: ctx.globalUnitLimit, budget_limit: budget_limit !== null && budget_limit !== undefined ? Number(budget_limit) : null,
+          unit_limit: ctx.globalUnitLimit, budget_limit: budgetLimit,
+          budget_source: budgetSource,
           checks: { arithmetic_ok: arithmeticOk, missing_items: warnings.some((w) => w.code === 'MISSING_FIELDS'),
             over_unit_limit: lines.some((l) => l.over_unit_limit), over_budget: overBudget },
           warnings,

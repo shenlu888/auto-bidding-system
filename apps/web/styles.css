@@ -516,3 +516,13 @@ html[data-theme="dark"] .hero-card{box-shadow:0 24px 60px rgba(0,0,0,.42),0 2px 
   .kpis{grid-template-columns:1fr}
   .quick-grid{grid-template-columns:1fr}
 }
+
+/* ===== 编制证据选择器 ===== */
+.evidence-box{margin:0 0 14px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 14px;box-shadow:var(--shadow)}
+.evidence-box summary{cursor:pointer;font-weight:700;font-size:13px;color:var(--ink);display:flex;justify-content:space-between;gap:10px;align-items:center}
+.evidence-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:10px;max-height:230px;overflow:auto}
+.ev-item{display:flex;align-items:center;gap:7px;padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--input);cursor:pointer;font-size:12px}
+.ev-item:has(.ev-chk:checked){border-color:var(--brand);background:var(--brand-soft)}
+.ev-item b{font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px}
+.ev-item small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100px}
+.ev-tag{font-size:10px;padding:1px 6px;border-radius:999px;background:var(--tag-bg);color:var(--brand-3);flex:none}
