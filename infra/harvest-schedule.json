@@ -1,0 +1,35 @@
+{
+  "name": "自动投标系统每日采集与简报",
+  "version": 1,
+  "enabled": true,
+  "timezone": "UTC+8",
+  "schedule": {
+    "type": "recurring",
+    "time": "08:30",
+    "rrule": "FREQ=DAILY;BYHOUR=8;BYMINUTE=30"
+  },
+  "command": "node scripts/daily-harvest.js",
+  "npm_script": "npm run harvest",
+  "working_dir": ".",
+  "endpoint": "http://127.0.0.1:3001/api/v1/crawl-runs/trigger",
+  "external_automation": {
+    "id": "b2c5bbe6-3076-4f18-adae-c61ca56abab7",
+    "status": "ACTIVE"
+  },
+  "fallback": {
+    "on_connection_error": "npm start",
+    "retry": 1
+  },
+  "idempotency": "date+rule",
+  "layers": {
+    "primary": "进程内 scheduler（每日 HARVEST_TIME，默认 08:30 UTC+8，启动补采）",
+    "backup": "外部定时任务调用 scripts/daily-harvest.js 作兜底，重复触发返回 skipped 属正常"
+  },
+  "env_overrides": {
+    "HARVEST_TIME": "覆盖每日时间，优先级高于本配置",
+    "HARVEST_SCHEDULER": "0 关闭进程内调度",
+    "HARVEST_RUN_ON_START": "0 关闭启动补采",
+    "HARVEST_BASE_URL": "覆盖 daily-harvest.js 目标服务地址",
+    "HARVEST_ORG": "覆盖目标组织"
+  }
+}

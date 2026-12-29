@@ -37,12 +37,14 @@ Phase 1 建立项目、角色权限、解析任务、招标要素、知识证据
 ```bash
 node scripts/seed.js        # 生成 10 个历史项目 + Phase 2 / 3 / 4 / 5 演示样本（含按日轮换公开源）
 node scripts/start.js       # 启动 API + Web 工作台 + 每日采集调度（默认 http://localhost:3001）
-node scripts/daily-harvest.js # 一次性触发当日采集（供系统任务计划/定时任务调用，走 HTTP 触发已有服务）
+npm run harvest           # 一次性触发当日采集（供系统任务计划/定时任务调用，走 HTTP 触发已有服务）
 node scripts/push.js        # 一键推送 GitHub 并核对全量文件 SHA（--check 仅核对）
 node --test tests/*.test.js # 运行全部自动化测试（51 项）
 ```
 
 每日采集调度可通过环境变量调整：`HARVEST_TIME=09:15` 改时间、`HARVEST_SCHEDULER=0` 关闭调度、`HARVEST_RUN_ON_START=0` 关闭启动补采；公开源适配器可用 `CRAWL_TIMEOUT_MS` / `CRAWL_RETRIES` 调整。两层调度：进程内 scheduler 为主（08:30 UTC+8，启动补采），外部定时任务调用 `scripts/daily-harvest.js` 作兜底，领域层按「日期 + 规则」幂等，重复触发只返回 skipped。
+
+**定时任务配置**在 `infra/harvest-schedule.json`：声明每日 `08:30` (UTC+8)、`FREQ=DAILY;BYHOUR=8;BYMINUTE=30`、执行命令与服务启动兜底。`npm start` 会读取其中的 `schedule.time` 作为 `HARVEST_TIME` 缺省值（优先级：`HARVEST_TIME` 环境变量 > 配置文件 > 内置 08:30），配置文件缺失或非法时沿用内置默认值；该文件同时是 WorkBuddy 侧同名 08:30 自动化任务的项目内镜像，便于版本化与复现。
 
 零外部依赖（Node.js 原生 HTTP + JSON 文件仓储），模块化单体起步。
 
