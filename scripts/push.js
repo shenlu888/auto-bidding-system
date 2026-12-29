@@ -27,7 +27,20 @@ const https = require('https');
 
 const REPO = path.resolve(__dirname, '..');
 const HOME = os.homedir();
-const PG_ROOT = path.join(HOME, '.workbuddy', 'binaries', 'PortableGit', 'versions', '1.2.0');
+const PG_BASE = path.join(HOME, '.workbuddy', 'binaries', 'PortableGit', 'versions');
+// PortableGit 会随客户端升级换版本目录（曾硬编码 1.2.0 导致失效），按 current 标记/实际目录探测
+function detectPgRoot() {
+  const marker = path.join(PG_BASE, 'current');
+  if (fs.existsSync(marker) && fs.statSync(marker).isFile()) {
+    const v = fs.readFileSync(marker, 'utf8').trim();
+    if (v && fs.existsSync(path.join(PG_BASE, v, 'cmd', 'git.exe'))) return path.join(PG_BASE, v);
+  }
+  for (const name of fs.readdirSync(PG_BASE).sort().reverse()) {
+    if (fs.existsSync(path.join(PG_BASE, name, 'cmd', 'git.exe'))) return path.join(PG_BASE, name);
+  }
+  return path.join(PG_BASE, '1.2.0');
+}
+const PG_ROOT = detectPgRoot();
 const GIT = path.join(PG_ROOT, 'cmd', 'git.exe');
 const GCM = path.join(PG_ROOT, 'mingw64', 'bin', 'git-credential-manager.exe');
 const REMOTE_API = 'https://api.github.com/repos/shenlu888/auto-bidding-system';
