@@ -198,7 +198,7 @@ class DomainService {
   }
 
   // ---------- 文件中心 ----------
-  uploadFile({ orgId, projectId, name, category, size, content, actor, requestId }) {
+  uploadFile({ orgId, projectId, name, category, size, content, storageKey, actor, requestId }) {
     this.assertPermission(actor, 'file:upload');
     this.store.get('projects', projectId, orgId);
     if (!name) throw fail(ERROR_CODES.INVALID_ARGUMENT, '文件名必填');
@@ -211,7 +211,7 @@ class DomainService {
         project_id: projectId, name, category: category || 'tender_doc',
         size: size || (content ? Buffer.byteLength(String(content)) : 0),
         sha256: hash, version, scan_status: content != null ? 'clean' : 'pending',
-        storage_key: `org/${orgId}/projects/${projectId}/${hash}/${version}/${name.replace(/[^\w.\-一-龥]/g, '_')}`,
+        storage_key: storageKey || `org/${orgId}/projects/${projectId}/${hash}/${version}/${name.replace(/[^\w.\-一-龥]/g, '_')}`,
         file_version_id: `filever_${hash.slice(0, 16)}_${version}`,
         // 演示解析用的文本载荷（截断），供 P2-1 解析后自动抽要素草稿；真实 PDF/Word/OCR 仍待接入
         content_text: content != null ? String(content).slice(0, 20000) : null,

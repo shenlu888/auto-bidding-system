@@ -8,6 +8,7 @@ const { DomainService } = require('../../../packages/domain/src');
 const { ok, err, AppError, newRequestId, makeIdempotencyKey, fail, ERROR_CODES } = require('../../../packages/shared/src');
 const { buildRoutes } = require('./routes');
 const { startDailyHarvestScheduler } = require('./scheduler');
+const { LocalObjectStorage } = require('../../../packages/storage/src');
 
 /**
  * 零依赖 HTTP API 服务。
@@ -16,6 +17,7 @@ const { startDailyHarvestScheduler } = require('./scheduler');
  */
 function createServer({ dataDir, staticDir, harvestScheduler = false }) {
   const domain = new DomainService(dataDir);
+  const storage = new LocalObjectStorage(path.join(dataDir, 'objects'));
   const routes = buildRoutes(domain);
   const scheduler = harvestScheduler ? startDailyHarvestScheduler(domain) : null;
   const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
@@ -55,6 +57,33 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
         if (bodyNorm[snake] !== undefined && bodyNorm[camel] === undefined) bodyNorm[camel] = bodyNorm[snake];
       }
       const ctx = { method, pathname, url, body: bodyNorm, headers: req.headers, orgId, actor, requestId };
+
+      // 轻量真实文件接口：JSON base64 载荷，避免引入 multipart 依赖，适合内网试点。
+      if (method === 'POST' && pathname === '/api/v1/files/upload') {
+        domain.assertPermission(actor, 'file:upload');
+        const projectId = bodyNorm.projectId || bodyNorm.project_id;
+        const name = bodyNorm.name;
+        const encoded = bodyNorm.content_base64 || bodyNorm.contentBase64;
+        if (!projectId || !name || !encoded) throw fail(ERROR_CODES.INVALID_ARGUMENT, 'project_id、name、content_base64 必填');
+        const data = Buffer.from(encoded, 'base64');
+        if (!data.length) throw fail(ERROR_CODES.INVALID_ARGUMENT, '文件内容为空');
+        const hash = require('node:crypto').createHash('sha256').update(data).digest('hex');
+        const safeName = String(name).replace(/[^\w.\-一-龥]/g, '_');
+        const key = `org/${orgId}/projects/${projectId}/${hash}/1/${safeName}`;
+        if (!(await storage.exists(key))) await storage.put(key, data);
+        const file = domain.uploadFile({ orgId, projectId, name, category: bodyNorm.category, size: data.length,
+          storageKey: key, actor: { ...actor, requestId }, requestId });
+        file.sha256 = hash;
+        return send(res, ok(file, requestId));
+      }
+      if (method === 'GET' && pathname.startsWith('/api/v1/files/') && pathname.endsWith('/download')) {
+        const id = pathname.split('/')[4];
+        const file = domain.getFile(orgId, id, actor);
+        if (file.scan_status !== 'clean') throw fail(ERROR_CODES.INVALID_STATE, '文件尚未通过扫描，禁止下载');
+        const data = await storage.get(file.storage_key);
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${encodeURIComponent(file.name)}"`, 'Content-Length': data.length });
+        return res.end(data);
+      }
 
       // 健康检查无需鉴权
       if (method === 'GET' && pathname === '/health') {
