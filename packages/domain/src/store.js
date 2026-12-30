@@ -170,6 +170,19 @@ class Store {
     return { id, deleted: true };
   }
 
+  restore(collection, id, orgId, { actor, requestId } = {}) {
+    const cur = (this.state[collection] || {})[id];
+    if (!cur || cur.org_id !== orgId) throw fail(ERROR_CODES.NOT_FOUND, `${collection} 不存在：${id}`);
+    if (!cur.deleted) return cur;
+    const next = { ...cur, deleted: false, deleted_at: null, version: cur.version + 1,
+      updated_at: now(), updated_by: actor || cur.updated_by };
+    this.state[collection][id] = next;
+    this.audit({ orgId, actor: actor || cur.updated_by, action: 'restore', targetType: collection,
+      targetId: id, before: { deleted: true }, after: { deleted: false }, requestId });
+    this.persist();
+    return next;
+  }
+
   /** 幂等检查：命中返回缓存结果，未命中执行并记录 */
   idempotentRun(key, fn) {
     if (key && this.state.idempotency[key]) {

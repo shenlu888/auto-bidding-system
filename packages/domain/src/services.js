@@ -236,6 +236,21 @@ class DomainService {
     return this.store.get('files', id, orgId);
   }
 
+  deleteFile(orgId, id, actor, requestId) {
+    this.assertPermission(actor, 'file:delete');
+    return this.store.softDelete('files', id, orgId, { actor: actor.id, requestId });
+  }
+
+  restoreFile(orgId, id, actor, requestId) {
+    this.assertPermission(actor, 'file:update');
+    const file = this.store.state.files[id];
+    if (!file || file.org_id !== orgId) throw fail(ERROR_CODES.NOT_FOUND, `files 不存在：${id}`);
+    if (!file.deleted) return file;
+    const restored = this.store.restore('files', id, orgId, { actor: actor.id, requestId });
+    return this.store.update('files', id, orgId, { status: restored.scan_status === 'clean' ? 'classified' : 'uploaded' },
+      { actor: actor.id, transitionKind: 'file', requestId });
+  }
+
   listFiles(orgId, actor, { projectId } = {}) {
     this.assertPermission(actor, 'file:read');
     let rows = this.store.list('files', orgId);

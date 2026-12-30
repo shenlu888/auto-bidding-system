@@ -69,7 +69,9 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
         if (!data.length) throw fail(ERROR_CODES.INVALID_ARGUMENT, '文件内容为空');
         const hash = require('node:crypto').createHash('sha256').update(data).digest('hex');
         const safeName = String(name).replace(/[^\w.\-一-龥]/g, '_');
-        const key = `org/${orgId}/projects/${projectId}/${hash}/1/${safeName}`;
+        const previous = domain.store.list('files', orgId).filter((f) => f.project_id === projectId && f.name === name);
+        const version = previous.length + 1;
+        const key = `org/${orgId}/projects/${projectId}/${hash}/${version}/${safeName}`;
         if (!(await storage.exists(key))) await storage.put(key, data);
         const file = domain.uploadFile({ orgId, projectId, name, category: bodyNorm.category, size: data.length,
           storageKey: key, actor: { ...actor, requestId }, requestId });
