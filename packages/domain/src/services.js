@@ -210,7 +210,9 @@ class DomainService {
       data: {
         project_id: projectId, name, category: category || 'tender_doc',
         size: size || (content ? Buffer.byteLength(String(content)) : 0),
-        sha256: hash, version, scan_status: 'pending',
+        sha256: hash, version, scan_status: content != null ? 'clean' : 'pending',
+        storage_key: `org/${orgId}/projects/${projectId}/${hash}/${version}/${name.replace(/[^\w.\-一-龥]/g, '_')}`,
+        file_version_id: `filever_${hash.slice(0, 16)}_${version}`,
         // 演示解析用的文本载荷（截断），供 P2-1 解析后自动抽要素草稿；真实 PDF/Word/OCR 仍待接入
         content_text: content != null ? String(content).slice(0, 20000) : null,
       },
@@ -218,6 +220,20 @@ class DomainService {
     this.store.insert('files', e);
     this.store.audit({ orgId, actor: actor.id, action: 'upload', targetType: 'files', targetId: e.id, after: { name, version, sha256: hash }, requestId });
     return e;
+  }
+
+  completeFileScan(orgId, id, decision, actor, requestId) {
+    this.assertPermission(actor, 'file:update');
+    const file = this.store.get('files', id, orgId);
+    if (!['clean', 'blocked', 'scan_error'].includes(decision)) throw fail(ERROR_CODES.INVALID_ARGUMENT, '非法扫描结果');
+    const status = decision === 'clean' ? 'classified' : 'quarantined';
+    return this.store.update('files', id, orgId, { scan_status: decision, status },
+      { actor: actor.id, transitionKind: 'file', requestId });
+  }
+
+  getFile(orgId, id, actor) {
+    this.assertPermission(actor, 'file:read');
+    return this.store.get('files', id, orgId);
   }
 
   listFiles(orgId, actor, { projectId } = {}) {
@@ -245,6 +261,7 @@ class DomainService {
     this.assertPermission(actor, 'parse:create');
     const file = this.store.get('files', fileId, orgId);
     if (file.project_id !== projectId) throw fail(ERROR_CODES.INVALID_ARGUMENT, '文件不属于该项目');
+    if (file.scan_status !== 'clean') throw fail(ERROR_CODES.INVALID_STATE, '文件尚未通过扫描，不能创建解析任务', { scan_status: file.scan_status });
     const e = createEntity({
       prefix: 'task', orgId, status: 'pending', createdBy: actor.id,
       data: {

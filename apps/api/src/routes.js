@@ -38,10 +38,14 @@ function buildRoutes(domain) {
     domain.uploadFile({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);
   reg('GET', `${P}/files`, ({ orgId, actor, url }) =>
     domain.listFiles(orgId, actor, { projectId: url.searchParams.get('project_id') || undefined }));
+  reg('GET', `${P}/files/:id`, ({ orgId, actor, pathname }) =>
+    domain.getFile(orgId, pathname.split('/').pop(), actor));
   reg('GET', `${P}/files/versions`, ({ orgId, actor, url }) =>
     domain.getFileVersions(orgId, url.searchParams.get('name'), url.searchParams.get('project_id'), actor));
   reg('POST', `${P}/files/:id/classify`, ({ orgId, body, actor, requestId, pathname }) =>
     domain.classifyFile(orgId, pathname.split('/')[4], body.category, { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/files/:id/scan`, ({ orgId, body, actor, requestId, pathname }) =>
+    domain.completeFileScan(orgId, pathname.split('/')[4], body.decision, { ...actor, requestId }, requestId), true);
 
   // 解析任务 Init-Step-Poll
   reg('POST', `${P}/parse-tasks`, ({ orgId, body, actor, requestId }) => {
