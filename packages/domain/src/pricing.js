@@ -154,11 +154,189 @@ function buildExtraFees(lines, extraFees) {
   });
 }
 
+/**
+ * 预算自动校验提示（测算 / 定稿 / 前端共用同一口径）。
+ * level: blocking 超预算（禁止定稿） / warning 接近预算 / ok 在预算内 / none 未关联预算
+ */
+const BUDGET_NEAR_RATIO = 0.9;
+const BUDGET_SOURCE_LABEL = Object.freeze({
+  explicit: '显式填写', project_budget_limit: '项目预算上限',
+  opportunity_budget: '关联商机预算', project_budget: '项目预算',
+});
+
+function buildBudgetCheck(budgetLimit, budgetSource, total) {
+  const amt = round2(total);
+  if (budgetLimit === null || budgetLimit === undefined || !(Number(budgetLimit) > 0)) {
+    return { budget_limit: null, budget_source: budgetSource || null, total: amt,
+      difference: null, usage_ratio: null, level: 'none',
+      message: '未关联预算上限：建议填写总预算或关联商机预算后再测算',
+      suggestions: ['在测算面板填写「总预算」，或让项目关联商机以自动带入预算'] };
+  }
+  const limit = round2(budgetLimit);
+  const difference = round2(limit - amt);
+  // 分级判断使用原始比例，避免 89.999% 因展示四舍五入被误判为 90%。
+  const usageRatio = amt / limit;
+  const pct = (usageRatio * 100).toFixed(1);
+  const common = { budget_limit: limit, budget_source: budgetSource || null,
+    budget_source_label: BUDGET_SOURCE_LABEL[budgetSource] || null,
+    total: amt, difference, usage_ratio: usageRatio };
+  if (amt > limit) {
+    return { ...common, level: 'blocking',
+      message: `含税总价 ¥${amt} 超过预算 ¥${limit}（超出 ¥${round2(-difference)}），已触发阻断级校验，禁止定稿`,
+      suggestions: ['降低数量或定稿单价', '核对附加费率与税率', '确认预算来源是否正确'] };
+  }
+  if (usageRatio >= BUDGET_NEAR_RATIO) {
+    return { ...common, level: 'warning',
+      message: `含税总价 ¥${amt} 已占预算 ¥${limit} 的 ${pct}%，余量仅 ¥${difference}`,
+      suggestions: ['关注后续变更，预算余量较小', '确认附加费与税率是否完整'] };
+  }
+  return { ...common, level: 'ok',
+    message: `含税总价 ¥${amt} 在预算 ¥${limit} 内，余量 ¥${difference}（已用 ${pct}%）`,
+    suggestions: [] };
+}
+
+/** 预算解析链：显式入参 → 项目 budget_limit → 关联商机 budget → 项目 budget */
+function resolveProjectBudget(domain, project, explicit) {
+  if (explicit !== null && explicit !== undefined) {
+    return { budget_limit: Number(explicit), budget_source: 'explicit' };
+  }
+  const oppId = project.opportunity_id;
+  const opp = oppId && domain.store.state.opportunities ? domain.store.state.opportunities[oppId] : null;
+  const candidates = [
+    ['project_budget_limit', project.budget_limit],
+    ['opportunity_budget', opp && opp.budget],
+    ['project_budget', project.budget],
+  ];
+  for (const [src, val] of candidates) {
+    if (val !== null && val !== undefined && Number(val) > 0) {
+      return { budget_limit: Number(val), budget_source: src };
+    }
+  }
+  return { budget_limit: null, budget_source: null };
+}
+
+const QTY_RE = /(\d+(?:\.\d+)?)\s*(平方米|㎡|平米|米|张|个|件|套|台|批|项|吨|公斤|kg|箱)/i;
+const normalizeName = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+
+/**
+ * 内部：从参数响应与公司资料库（物料清单）合并生成报价行候选。
+ * 参数响应优先覆盖同名物料的数量/单位，成本来自 7 张公司资料表中的有效成本记录。
+ */
+function collectLineCandidates(domain, orgId, { projectId, source = 'both' } = {}) {
+  if (!['both', 'param_responses', 'material_cost'].includes(source)) {
+    throw fail(ERROR_CODES.INVALID_ARGUMENT, `未知报价行来源：${source}`);
+  }
+  const map = new Map();
+  const notes = [];
+  let costCount = 0;
+  let respCount = 0;
+  if (source !== 'param_responses') {
+    for (const r of domain.store.list('company_material_cost', orgId).filter((x) => !isExpired(x.valid_until))) {
+      const name = r.material_name || r.item_name;
+      if (!name) continue;
+      costCount++;
+      map.set(normalizeName(name), {
+        name, spec_craft: r.spec || r.spec_craft || '', qty: Number(r.qty) || 1,
+        unit: r.unit || '', unit_cost: Number(r.unit_cost) || 0,
+        source: 'company_material_cost', source_id: r.id,
+        source_label: `物料清单 ${name}`,
+        source_file: r.source_file || null, source_page: r.source_page || null,
+      });
+    }
+  }
+  if (source !== 'material_cost') {
+    const responses = domain.store.list('param_responses', orgId)
+      .filter((r) => !projectId || r.project_id === projectId)
+      .filter((r) => r.status !== 'disputed');
+    for (const r of responses) {
+      const name = r.product || r.param_name;
+      if (!name) continue;
+      respCount++;
+      const key = normalizeName(name);
+      const qm = String(r.requirement || '').match(QTY_RE);
+      const qty = qm ? Number(qm[1]) : 1;
+      const unit = r.requirement_unit || r.response_unit || '';
+      const basis = lookupBasis(domain, orgId, { name });
+      const unitCost = basis.costRecord ? Number(basis.costRecord.unit_cost) || 0 : 0;
+      const prev = map.get(key);
+      map.set(key, {
+        name,
+        spec_craft: (prev && prev.spec_craft) ||
+          `${r.param_name || ''}${r.requirement ? '：' + r.requirement : ''}`.trim(),
+        qty, unit: unit || (prev && prev.unit) || '',
+        unit_cost: unitCost || (prev && prev.unit_cost) || 0,
+        source: prev ? 'param_response+material_cost' : 'param_responses',
+        source_id: r.id, source_label: `参数响应 ${r.param_code || r.param_name || ''}`,
+        param_code: r.param_code || null,
+        source_file: prev ? prev.source_file : null,
+        source_page: prev ? prev.source_page : null,
+      });
+      if (!unitCost && !(prev && prev.unit_cost)) notes.push(`${name} 未匹配到有效单位成本，需人工补录`);
+    }
+  }
+  const items = [...map.values()];
+  return { project_id: projectId || null, source, items,
+    counts: { material_cost: costCount, param_responses: respCount, merged: map.size, total: items.length },
+    notes, generated_at: now() };
+}
+
 function attachPricing(DomainService) {
   Object.assign(DomainService.prototype, {
     pricingConfig(actor) {
       this.assertPermission(actor, 'quote:read');
-      return { modes: PRICING_MODES, fee_types: FEE_TYPES, formula_version: FORMULA_VERSION };
+      return { modes: PRICING_MODES, fee_types: FEE_TYPES, formula_version: FORMULA_VERSION,
+        import_sources: ['both', 'param_responses', 'material_cost'],
+        budget_sources: BUDGET_SOURCE_LABEL, budget_near_ratio: BUDGET_NEAR_RATIO };
+    },
+
+    /** 报价行候选（只读预览）：从参数响应与物料清单带出，不生成报价单 */
+    getQuoteLineCandidates(orgId, opts = {}, actor) {
+      this.assertPermission(actor, 'quote:read');
+      const pid = opts.projectId || opts.project_id;
+      if (pid) this.store.get('projects', pid, orgId);
+      return collectLineCandidates(this, orgId, { projectId: pid, source: opts.source || 'both' });
+    },
+
+    /** 项目预算预检：测算前即可给出预算来源与提示 */
+    getProjectBudget(orgId, projectId, actor) {
+      this.assertPermission(actor, 'quote:read');
+      const project = this.store.get('projects', projectId, orgId);
+      const r = resolveProjectBudget(this, project, null);
+      return { project_id: projectId, budget_limit: r.budget_limit, budget_source: r.budget_source,
+        budget_source_label: BUDGET_SOURCE_LABEL[r.budget_source] || null,
+        level: r.budget_limit !== null ? 'ok' : 'none',
+        message: r.budget_limit !== null
+          ? `预算上限 ¥${round2(r.budget_limit)}（来源：${BUDGET_SOURCE_LABEL[r.budget_source] || r.budget_source}），测算后自动校验含税总价`
+          : '未关联预算上限：可在「总预算」填写，或让项目关联商机以自动带入' };
+    },
+
+    /** 冻结版本禁止覆盖，只能复制生成新版本：修订号递增、保留血缘与审计留痕 */
+    cloneQuote(orgId, id, { note, revision_note } = {}, actor, requestId) {
+      this.assertPermission(actor, 'quote:create');
+      const cur = this.store.get('quotes', id, orgId);
+      const cloneable = ['frozen', 'confirmed', 'calculating', 'pending_review', 'review_rejected'];
+      if (!cloneable.includes(cur.status)) {
+        throw fail(ERROR_CODES.INVALID_STATE, '当前状态不支持复制新版本', { status: cur.status });
+      }
+      const revision = (cur.revision || 1) + 1;
+      const { id: _id, version, status, created_at, created_by, org_id, updated_at, updated_by,
+        frozen_at, confirmed_by, confirmed_at, reviewer, reviewed_at, finalize_note, ...base } = cur;
+      const e = createEntity({
+        prefix: 'quote', orgId, status: 'calculating', createdBy: actor.id,
+        data: {
+          ...base,
+          revision, parent_quote_id: cur.id, revision_note: note || revision_note || null,
+          review_status: 'calculating', reviewer: null, reviewed_at: null,
+          confirmed_by: null, confirmed_at: null, frozen_at: null, finalize_note: null,
+          budget_check: buildBudgetCheck(cur.budget_limit, cur.budget_source, cur.total),
+        },
+      });
+      this.store.insert('quotes', e);
+      this.store.audit({ orgId, actor: actor.id, action: 'quote_clone', targetType: 'quotes',
+        targetId: e.id,
+        before: { parent_quote_id: cur.id, revision: cur.revision || 1, status: cur.status, total: cur.total },
+        after: { revision, status: e.status, total: e.total }, requestId });
+      return e;
     },
 
     /**
@@ -166,34 +344,28 @@ function attachPricing(DomainService) {
      * 生成结果处于 calculating 状态，必须经人工定稿后才进入审批。
      */
     estimateQuote({ orgId, projectId, project_id, opportunityId, opportunity_id, items = [],
-      mode = 'unit_margin', target_margin, framework_discount, extra_fees = [],
+      import_source, importSource, mode = 'unit_margin', target_margin, framework_discount, extra_fees = [],
       unit_limit = null, budget_limit = null, tax_rate = 0.13, actor, requestId }) {
       this.assertPermission(actor, 'quote:create');
       const pid = projectId || project_id;
       const project = this.store.get('projects', pid, orgId);
-      if (!Array.isArray(items) || items.length === 0) {
-        throw fail(ERROR_CODES.INVALID_ARGUMENT, '报价清单不得为空');
+      // 显式指定 import_source 时，从参数响应 / 物料清单自动带出报价行
+      const source = import_source || importSource;
+      let resolvedItems = items;
+      let importMeta = null;
+      if ((!Array.isArray(resolvedItems) || resolvedItems.length === 0) && source) {
+        const cand = collectLineCandidates(this, orgId, { projectId: pid, source });
+        resolvedItems = cand.items;
+        importMeta = { source: cand.source, imported_count: cand.counts.total,
+          counts: cand.counts, notes: cand.notes };
+      }
+      if (!Array.isArray(resolvedItems) || resolvedItems.length === 0) {
+        throw fail(ERROR_CODES.INVALID_ARGUMENT,
+          source ? '指定来源未解析出可用报价行，请检查参数响应/物料清单或手动填写清单' : '报价清单不得为空');
       }
       // 预算上限解析优先级：显式入参 → 项目 budget_limit → 关联商机 budget → 项目 budget
-      let resolvedBudget = budget_limit !== null && budget_limit !== undefined ? Number(budget_limit) : null;
-      let budgetSource = resolvedBudget !== null ? 'explicit' : null;
-      if (resolvedBudget === null) {
-        const oppId = opportunityId || opportunity_id || project.opportunity_id;
-        const opp = oppId && this.store.state.opportunities ? this.store.state.opportunities[oppId] : null;
-        const candidates = [
-          ['project_budget_limit', project.budget_limit],
-          ['opportunity_budget', opp && opp.budget],
-          ['project_budget', project.budget],
-        ];
-        for (const [src, val] of candidates) {
-          if (val !== null && val !== undefined && Number(val) > 0) {
-            resolvedBudget = Number(val);
-            budgetSource = src;
-            break;
-          }
-        }
-      }
-      const budgetLimit = resolvedBudget;
+      const { budget_limit: budgetLimit, budget_source: budgetSource } =
+        resolveProjectBudget(this, project, budget_limit);
       if (!PRICING_MODES.includes(mode)) {
         throw fail(ERROR_CODES.INVALID_ARGUMENT, `未知测算模式：${mode}`);
       }
@@ -203,7 +375,7 @@ function attachPricing(DomainService) {
       const ctx = { mode, targetMargin, frameworkDiscount,
         globalUnitLimit: unit_limit !== null && unit_limit !== undefined ? Number(unit_limit) : null };
 
-      const lines = items.map((it) => {
+      const lines = resolvedItems.map((it) => {
         const basis = lookupBasis(this, orgId, it);
         return estimateLine(it, { ...ctx, basis });
       });
@@ -228,6 +400,11 @@ function attachPricing(DomainService) {
         warnings.push({ level: 'blocking', code: 'OVER_BUDGET', item: '(整单)',
           message: `含税总价 ¥${total} 超过预算 ¥${budgetLimit}` });
       }
+      const budgetCheck = buildBudgetCheck(budgetLimit, budgetSource, total);
+      if (budgetCheck.level === 'warning') {
+        warnings.push({ level: 'warning', code: 'BUDGET_NEAR_LIMIT', item: '(整单)',
+          message: budgetCheck.message });
+      }
       lines.forEach((l) => { l.over_budget = overBudget; });
       const hasBlocking = warnings.some((w) => w.level === 'blocking');
 
@@ -242,7 +419,8 @@ function attachPricing(DomainService) {
           material_subtotal: materialSubtotal, fee_subtotal: feeSubtotal,
           subtotal, tax, total,
           unit_limit: ctx.globalUnitLimit, budget_limit: budgetLimit,
-          budget_source: budgetSource,
+          budget_source: budgetSource, budget_check: budgetCheck,
+          import_meta: importMeta,
           checks: { arithmetic_ok: arithmeticOk, missing_items: warnings.some((w) => w.code === 'MISSING_FIELDS'),
             over_unit_limit: lines.some((l) => l.over_unit_limit), over_budget: overBudget },
           warnings,
@@ -304,8 +482,9 @@ function attachPricing(DomainService) {
       if (cur.budget_limit !== null && total > cur.budget_limit) {
         throw fail(ERROR_CODES.INVALID_STATE, '人工定稿后超过预算，禁止定稿', { total, budget_limit: cur.budget_limit });
       }
+      const budgetCheck = buildBudgetCheck(cur.budget_limit, cur.budget_source, total);
       const next = this.store.update('quotes', id, orgId, {
-        status: 'pending_review', review_status: 'pending_review',
+        status: 'pending_review', review_status: 'pending_review', budget_check: budgetCheck,
         lines, material_subtotal: materialSubtotal, fee_subtotal: feeSubtotal,
         subtotal, tax, total,
         reviewer: actor.id, reviewed_at: now(), finalize_note: note || null,
@@ -318,4 +497,6 @@ function attachPricing(DomainService) {
   });
 }
 
-module.exports = { attachPricing, PRICING_MODES, FEE_TYPES, FORMULA_VERSION, estimateLine, buildExtraFees };
+module.exports = { attachPricing, PRICING_MODES, FEE_TYPES, FORMULA_VERSION,
+  BUDGET_NEAR_RATIO, BUDGET_SOURCE_LABEL, estimateLine, buildExtraFees,
+  buildBudgetCheck, resolveProjectBudget, collectLineCandidates };

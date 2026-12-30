@@ -469,6 +469,11 @@ class DomainService {
   /** 冻结报价：已冻结版本禁止覆盖，只能复制生成新版本（V2.0 5.5）；项目状态自动推进至编制中 */
   freezeQuote(orgId, id, actor, requestId) {
     this.assertPermission(actor, 'quote:freeze');
+    const cur = this.store.get('quotes', id, orgId);
+    if (cur.status === 'frozen') {
+      throw fail(ERROR_CODES.INVALID_STATE, '报价已冻结且禁止覆盖，如需修改请复制生成新版本',
+        { status: cur.status, revision: cur.revision || 1 });
+    }
     const frozen = this.store.update('quotes', id, orgId,
       { status: 'frozen', frozen_at: now() },
       { actor: actor.id, transitionKind: 'quote', requestId });
