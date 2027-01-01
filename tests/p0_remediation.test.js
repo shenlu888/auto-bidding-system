@@ -3,7 +3,7 @@
 /**
  * P0 整改回归（2027-01-01）：A1/A3 采集与空采守护、A7 DOCX 抽取、
  * E1/E2 要求-响应-证据闭环、E4 真实 DOCX 导出与下载、G1 平台去硬编码。
- * （F1 审批人分离的断言语义见 phase2.test.js；A2/F2 仍挂账，见迭代路线文档。）
+ * （F1 审批人分离的断言语义见 phase2.test.js；A2 采集通道已由 tests/a2_channel.test.js 覆盖；F2 登录会话仍挂账。）
  */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -132,7 +132,10 @@ test('A3 空采守护：0 条判 degraded + 告警 + 不发空简报 + 当日可
     const second = await d.runDailyHarvest(ORG, { date: day, actor: admin });
     assert.notEqual(second.runs[0].skipped, true);
     assert.equal(second.runs[0].degraded, true);
-    assert.equal(d.listHarvestAlerts(ORG, admin, { date: day }).length, 2);
+    // 同日同规则同告警码去重（A2 告警治理）：只保留 1 条 open 告警并累加 occurrences
+    const alerts = d.listHarvestAlerts(ORG, admin, { date: day });
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].occurrences, 2);
     // 数据源恢复后当日可正常完成并发布简报
     payload = { notices: [{ title: '2027年度宣传物料及条幅采购', platform: '合肥优质采', region: '安徽合肥',
       procurement_method: '竞争性磋商', eval_method: '综合评分', budget: 600000, notice_no: 'RECOVER-001',

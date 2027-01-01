@@ -67,19 +67,21 @@ const req = lib.request(target, {
       new: s.new + (r.new_count || 0), dup: s.dup + (r.duplicate_count || 0),
       filtered: s.filtered + (r.filtered_out || 0), skipped: s.skipped + (r.skipped ? 1 : 0),
       degraded: s.degraded + (r.degraded ? 1 : 0),
-      errors: s.errors + (r.error ? 1 : 0),
-    }), { new: 0, dup: 0, filtered: 0, skipped: 0, degraded: 0, errors: 0 });
+      blocked: s.blocked + (r.blocked ? 1 : 0),
+      errors: s.errors + ((r.error && !r.blocked) ? 1 : 0),
+    }), { new: 0, dup: 0, filtered: 0, skipped: 0, degraded: 0, blocked: 0, errors: 0 });
     console.log(`[harvest] ${data.date || opt('date') || 'today'} rules=${runs.length} `
       + `new=${sum.new} duplicate=${sum.dup} filtered=${sum.filtered} skipped=${sum.skipped} `
-      + `degraded=${sum.degraded} errors=${sum.errors}`);
+      + `degraded=${sum.degraded} blocked=${sum.blocked} errors=${sum.errors}`);
     for (const r of runs) {
       console.log(`  rule=${r.rule_id || '-'} run=${r.crawl_run_id || '-'}`
         + (r.skipped ? ` skipped(${r.reason || ''})` : '')
         + (r.degraded ? ` degraded(${r.alert_code || 'EMPTY'}) ${r.alert_message || ''}` : '')
+        + (r.blocked ? ` blocked(${r.alert_code || 'SOURCE_BLOCKED'}) ${r.alert_message || ''}` : '')
         + (r.brief_id ? ` brief=${r.brief_id}` : '')
         + (r.error ? ` error=${r.error}` : ''));
     }
-    process.exit(sum.errors || sum.degraded ? 1 : 0);
+    process.exit(sum.errors || sum.degraded || sum.blocked ? 1 : 0);
   });
 });
 req.on('timeout', () => { req.destroy(); console.error('[harvest] 触发超时（公开源采集可能较慢）'); process.exit(1); });

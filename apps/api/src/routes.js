@@ -264,6 +264,11 @@ function buildRoutes(domain) {
 
   // Phase 5 · 每日自动采集与参与可行性甄选
   reg('GET', `${P}/harvest/config`, ({ actor }) => domain.harvestConfig(actor));
+  // 合规采集通道能力（站点适配器清单）
+  reg('GET', `${P}/harvest/sources`, ({ actor }) => domain.listSourceAdapters(actor));
+  // 人工页面快照离线解析（只读转换，不发起任何网络请求）
+  reg('POST', `${P}/harvest/source-snapshots/parse`, ({ orgId, body, actor }) =>
+    domain.parseSourceSnapshot(orgId, body || {}, actor));
   reg('GET', `${P}/crawl-rules`, ({ orgId, actor }) => domain.listCrawlRules(orgId, actor));
   reg('POST', `${P}/crawl-rules`, ({ orgId, body, actor, requestId }) =>
     domain.upsertCrawlRule({ orgId, ...body, actor: { ...actor, requestId }, requestId }), true);

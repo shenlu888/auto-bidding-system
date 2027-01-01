@@ -22,7 +22,17 @@ const DEFAULTS = Object.freeze({
   userAgent: 'AutoBiddingSystem-PublicNoticeCrawler/1.0 (public sources only)',
 });
 
-/** 拉取单个公开源，返回 { body, contentType, finalUrl, status, attempts } */
+/** 列表通道默认最多展开的详情条数（单日单规则上限，避免高频请求） */
+const DEFAULT_MAX_LIST_ITEMS = 10;
+
+function sourceError(message, code, extra = {}) {
+  const err = new Error(message);
+  err.code = code;
+  Object.assign(err, extra);
+  return err;
+}
+
+/** 拉取单个公开源，返回 { body, contentType, finalUrl, status, attempts }；POST 仅用于公开页面的自身片段接口 */
 function fetchPublicSource(url, options = {}) {
   const cfg = { ...DEFAULTS, ...options };
   const started = String(url || '').trim();
@@ -32,31 +42,39 @@ function fetchPublicSource(url, options = {}) {
   if (!['http:', 'https:'].includes(target.protocol)) {
     return Promise.reject(new Error('仅支持 http/https 公开源：' + started));
   }
+  const method = String(cfg.method || 'GET').toUpperCase();
+  if (!['GET', 'POST'].includes(method)) return Promise.reject(new Error('仅支持 GET/POST 公开源请求：' + started));
+  const formBody = method === 'POST' ? new URLSearchParams(cfg.form || {}).toString() : '';
 
   return new Promise((resolve, reject) => {
     let attempts = 0;
     const run = (current, redirects, remaining) => {
       attempts++;
       const lib = current.protocol === 'https:' ? https : http;
-      const req = lib.get(current, {
-        headers: {
-          'User-Agent': cfg.userAgent,
-          'Accept': 'application/json, text/html;q=0.9, */*;q=0.5',
-          'Accept-Encoding': 'identity',
-        },
-        timeout: cfg.timeoutMs,
-      }, (res) => {
+      const headers = {
+        'User-Agent': cfg.userAgent,
+        'Accept': 'application/json, text/html;q=0.9, */*;q=0.5',
+        'Accept-Encoding': 'identity',
+      };
+      if (method === 'POST') {
+        headers['Content-Type'] = 'application/x-www-form-urlencoded';
+        headers['Content-Length'] = Buffer.byteLength(formBody);
+      }
+      const req = lib.request(current, { method, headers, timeout: cfg.timeoutMs }, (res) => {
         const status = res.statusCode || 0;
         const contentType = String(res.headers['content-type'] || '');
         // 明确拒绝访问：不重试、不伪装、不绕过
         if ([401, 403, 407, 429].includes(status)) {
           res.resume();
-          reject(new Error(`公开源拒绝访问（HTTP ${status}），按合规要求不重试：${current}`));
+          reject(sourceError(`公开源拒绝访问（HTTP ${status}），按合规要求不重试：${current}`, 'SOURCE_BLOCKED',
+            { httpStatus: status, url: current.toString() }));
           return;
         }
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
           if (redirects >= cfg.maxRedirects) { reject(new Error('公开源重定向次数超限')); return; }
+          if (method === 'POST') { reject(sourceError('公开源片段接口不接受重定向（不跟随以免改变请求语义）', 'SOURCE_BLOCKED',
+            { httpStatus: status, url: current.toString() })); return; }
           let next;
           try { next = new URL(String(res.headers.location), current); }
           catch (_) { reject(new Error('公开源重定向地址非法')); return; }
@@ -94,6 +112,8 @@ function fetchPublicSource(url, options = {}) {
       };
       req.on('timeout', () => { req.destroy(); retry('超时'); });
       req.on('error', () => retry('网络错误'));
+      if (method === 'POST') req.write(formBody);
+      req.end();
     };
     run(target, 0, cfg.retries);
   });
@@ -215,10 +235,72 @@ function parsePublicNotices(text, { contentType = '', baseUrl = '' } = {}) {
     .slice(0, 200);
 }
 
-/** 领域层入口：按规则 source_url 拉取并解析公告；命中站点适配器时优先走适配器结构化解析 */
+/**
+ * 领域层入口：按规则 source_url 拉取并解析公告。
+ * - 命中「列表型」站点适配器（如省级官方聚合平台列表）：列表条目 → 逐条取官方公开详情片段 → 归一化；
+ *   单条详情失败不拖垮整批，保留列表级字段并标记 detail_status；
+ * - 命中「详情型」站点适配器（如合肥 ggzy 详情页）：直接结构化解析；
+ * - 否则回落通用 JSON/HTML 解析。
+ */
 async function fetchRuleNotices(rule, options = {}) {
   const r = await fetchPublicSource(rule.source_url, options);
   const adapter = selectSiteAdapter(rule.source_url, rule.site_adapter);
+  if (adapter && typeof adapter.list === 'function') {
+    let entries = [];
+    try { entries = adapter.list(r.body, { url: r.finalUrl, contentType: r.contentType }) || []; }
+    catch (_) { entries = []; }
+    if (entries.length) {
+      const cap = Math.max(1, Math.min(50, Number(options.maxItems) || DEFAULT_MAX_LIST_ITEMS));
+      const picked = entries.slice(0, cap);
+      const notices = [];
+      for (const item of picked) {
+        let detail = null;
+        let detailStatus = 'none';
+        let detailError = null;
+        const spec = typeof adapter.detailRequest === 'function'
+          ? adapter.detailRequest(item, { url: item.source_url || r.finalUrl }) : null;
+        if (spec) {
+          try {
+            const dr = await fetchPublicSource(spec.url, {
+              timeoutMs: options.detailTimeoutMs || options.timeoutMs,
+              retries: options.detailRetries !== undefined ? options.detailRetries : 1,
+              method: spec.method || 'POST', form: spec.form || {},
+            });
+            let parsed = [];
+            try { parsed = adapter.parse(dr.body, { url: dr.finalUrl, contentType: dr.contentType }) || []; }
+            catch (_) { parsed = []; }
+            if (parsed.length) { detail = parsed[0]; detailStatus = 'ok'; }
+            else detailStatus = 'parse_zero';
+          } catch (e) {
+            detailStatus = e && e.code === 'SOURCE_BLOCKED' ? 'blocked' : 'failed';
+            detailError = String((e && e.message) || e).slice(0, 200);
+          }
+        }
+        const merged = {
+          ...item,
+          ...(detail || {}),
+          // 列表级元数据优先：列表已给出标题/地区/平台/发布日期/原文类型，详情只补字段
+          title: item.title || (detail && detail.title) || '',
+          region: item.region || (detail && detail.region) || '',
+          platform: item.platform || (detail && detail.platform) || '',
+          publish_date: item.publish_date || (detail && detail.publish_date) || null,
+          notice_type: item.notice_type || (detail && detail.notice_type) || 'tender',
+          source_url: (detail && detail.original_url) || item.source_url || r.finalUrl,
+          list_url: item.source_url || r.finalUrl,
+          channel: item.channel || null,
+          detail_status: detailStatus,
+          parse_confidence: detail ? (detail.parse_confidence || 0.6) : 0.4,
+          source: 'site_adapter:' + adapter.id,
+        };
+        if (detailError) merged.detail_error = detailError;
+        delete merged.original_url;
+        delete merged.list_channel;
+        delete merged.detail_url;
+        notices.push(merged);
+      }
+      return notices;
+    }
+  }
   if (adapter) {
     let parsed = [];
     try { parsed = adapter.parse(r.body, { url: r.finalUrl, contentType: r.contentType }) || []; }
@@ -237,6 +319,6 @@ async function fetchRuleNotices(rule, options = {}) {
 }
 
 module.exports = {
-  DEFAULTS, fetchPublicSource, parsePublicNotices, normalizeNotice, fetchRuleNotices,
+  DEFAULTS, DEFAULT_MAX_LIST_ITEMS, fetchPublicSource, parsePublicNotices, normalizeNotice, fetchRuleNotices,
   selectSiteAdapter, SITE_ADAPTERS,
 };

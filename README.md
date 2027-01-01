@@ -12,7 +12,10 @@
 - 解析任务：纯文本与 `.docx` 自动抽取正文 → 切分页面/段落/表格 → 自动生成 5 类待人工确认的要素草稿；PDF 中文解析、Excel、OCR 尚未接入（PDF 上传会被显式标记 `extract_info.ok=false`，不静默当空文本）。
 - 当前身份角色通过请求头模拟，尚未接入正式登录、JWT/SSO 和生产级会话管理（登录会话为 P0 挂账项，见 `docs/迭代路线_2027-01-01_P0整改.md`）。
 - 正式导出已生成真实 Word（`.docx`：封面/目录/章节逐条响应/报价/响应表/证据索引）并登记 SHA-256、可下载；PDF 渲染尚未接入。
-- 每日采集默认使用按日轮换的演示源；规则配置 `source_url` 时启用零依赖公开 JSON/HTML 适配器（超时、5xx 重试、体积/重定向上限，401/403/407/429 直接失败且不重试）。已内置合肥公共资源交易网详情页适配器（`site_adapter=hefei-ggzy`，解析字段表、附件与补疑时间轴）；该站列表目录页返回 403，按合规红线不绕过，仅支持公开详情页 URL。空采/零解析记为 `degraded` 并生成告警，不发布空简报。
+- 每日采集默认使用按日轮换的演示源；规则配置 `source_url` 时启用零依赖公开 JSON/HTML 适配器（超时、5xx 重试、体积/重定向上限，401/403/407/429 直接失败且不重试）。内置两个站点适配器：
+  - `ah-ggzy`：安徽省公共资源交易平台（省级官方，按 `region=340100` 取合肥市列表，政府采购 `/zfcg/list`、工程建设 `/jsgc/list`），列表条目逐条取官方公开详情片段（`POST /{zfcg|jsgc}/newDetailSub`，无鉴权无 Cookie，单批上限 `max_items`，默认 10），解析编号/预算/截止/采购人/代理/原文链接；
+  - `hefei-ggzy`：合肥公共资源交易网详情页（字段表、附件、补疑时间轴）；该站列表目录页对非浏览器请求返回 403，按合规红线不绕过。
+  采集被拒绝（401/403/407/429）记为 `blocked` + 告警 `SOURCE_BLOCKED`（含状态码与建议动作），不重试、不发简报、当日可重试；空采/零解析记为 `degraded` + 告警，不发布空简报；同一「日期+规则+告警码」的 open 告警去重并累加 `occurrences`。提供 `GET /api/v1/harvest/sources`（通道能力清单）与 `POST /api/v1/harvest/source-snapshots/parse`（人工页面快照离线解析，0 网络请求）。合规通道选型与迭代拆解见 `docs/迭代路线_2027-01-01_A2采集通道合规化.md`。
 
 因此当前项目适合作为功能验证和开发基线，部署生产前需要完成真实文件链路、身份认证、数据库迁移、安全测试和外部数据源接入。
 
@@ -39,10 +42,10 @@ node scripts/seed.js        # 生成 10 个历史项目 + Phase 2 / 3 / 4 / 5 �
 node scripts/start.js       # 启动 API + Web 工作台 + 每日采集调度（默认 http://localhost:3001）
 npm run harvest           # 一次性触发当日采集（供系统任务计划/定时任务调用，走 HTTP 触发已有服务）
 node scripts/push.js        # 一键推送 GitHub 并核对全量文件 SHA（--check 仅核对）
-node --test tests/*.test.js # 运行全部自动化测试（65 项）
+node --test tests/*.test.js # 运行全部自动化测试（72 项）
 ```
 
-每日采集调度可通过环境变量调整：`HARVEST_TIME=09:15` 改时间、`HARVEST_SCHEDULER=0` 关闭调度、`HARVEST_RUN_ON_START=0` 关闭启动补采；公开源适配器可用 `CRAWL_TIMEOUT_MS` / `CRAWL_RETRIES` 调整。两层调度：进程内 scheduler 为主（08:30 UTC+8，启动补采），外部定时任务调用 `scripts/daily-harvest.js` 作兜底，领域层按「日期 + 规则」幂等，重复触发只返回 skipped。
+每日采集调度可通过环境变量调整：`HARVEST_TIME=09:15` 改时间、`HARVEST_SCHEDULER=0` 关闭调度、`HARVEST_RUN_ON_START=0` 关闭启动补采；公开源适配器可用 `CRAWL_TIMEOUT_MS` / `CRAWL_RETRIES` / `CRAWL_MAX_ITEMS` 调整（`max_items` 也可按规则配置）。两层调度：进程内 scheduler 为主（08:30 UTC+8，启动补采），外部定时任务调用 `scripts/daily-harvest.js` 作兜底，领域层按「日期 + 规则」幂等，重复触发只返回 skipped。
 
 **定时任务配置**在 `infra/harvest-schedule.json`：声明每日 `08:30` (UTC+8)、`FREQ=DAILY;BYHOUR=8;BYMINUTE=30`、执行命令与服务启动兜底。`npm start` 会读取其中的 `schedule.time` 作为 `HARVEST_TIME` 缺省值（优先级：`HARVEST_TIME` 环境变量 > 配置文件 > 内置 08:30），配置文件缺失或非法时沿用内置默认值；该文件同时是 WorkBuddy 侧同名 08:30 自动化任务的项目内镜像，便于版本化与复现。
 

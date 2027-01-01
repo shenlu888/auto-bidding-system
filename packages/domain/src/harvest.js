@@ -15,6 +15,7 @@ const { createEntity } = require('./entity');
 const { now, sha256, fail, ERROR_CODES } = require('../../shared/src');
 const { KEYWORD_MATRIX, PLATFORM_TIERS, matchKeywords, scoreOpportunity } = require('./radar');
 const { fetchRuleNotices } = require('./crawler');
+const { SITE_ADAPTERS, selectSiteAdapter } = require('./site-adapters');
 
 const CATEGORY_LABELS = Object.freeze({
   material: '广告物料', banner: '条幅/喷绘/写真', card: '名片/工牌',
@@ -172,7 +173,7 @@ function attachHarvest(DomainService) {
 
     /** 新建/更新采集规则；规则含区域范围、同类型品类、平台、每日执行时间与甄选条件 */
     upsertCrawlRule({ orgId, id, name, regions, categories, platforms, schedule_time,
-      conditions, source_url, site_adapter, enabled, actor, requestId }) {
+      conditions, source_url, site_adapter, max_items, enabled, actor, requestId }) {
       this.assertPermission(actor, 'harvest:write');
       if (!name || !name.trim()) throw fail(ERROR_CODES.INVALID_ARGUMENT, '规则名称必填');
       const payload = {
@@ -184,6 +185,7 @@ function attachHarvest(DomainService) {
         conditions: { ...DEFAULT_CONDITIONS, ...(conditions || {}) },
         source_url: source_url || null,
         site_adapter: site_adapter || null,
+        max_items: Number.isFinite(Number(max_items)) && Number(max_items) > 0 ? Math.min(50, Number(max_items)) : null,
       };
       if (id) {
         const cur = this.store.get('crawl_rules', id, orgId);
@@ -232,10 +234,76 @@ function attachHarvest(DomainService) {
         if (process.env.CRAWL_RETRIES !== undefined && process.env.CRAWL_RETRIES !== '') {
           opts.retries = Number(process.env.CRAWL_RETRIES);
         }
+        const maxItems = Number(rule.max_items || process.env.CRAWL_MAX_ITEMS || 0);
+        if (Number.isFinite(maxItems) && maxItems > 0) opts.maxItems = maxItems;
         return await fetchRuleNotices(rule, opts);
       }
       // 3) 未配置公开源：保持既有本地演示源行为（可重放）
       return readLocalSource(this.store.dataDir, date);
+    },
+
+    /** 站点适配器能力清单（合规通道说明，供工作台/运维查看） */
+    listSourceAdapters(actor) {
+      this.assertPermission(actor, 'harvest:read');
+      return SITE_ADAPTERS.map((a) => ({
+        id: a.id, name: a.name, hosts: a.hosts || [], supports_list: !!a.supports_list,
+        list_note: a.list_note || null, list_urls: a.list_urls || null,
+      }));
+    },
+
+    /**
+     * 人工页面快照离线解析（合规替代通道）：只解析用户上传的 HTML，不发起任何网络请求。
+     * 适用于列表页被站点拒绝（403）时由人工在浏览器另存页面后取样核对。
+     */
+    parseSourceSnapshot(orgId, { html, url, site_adapter } = {}, actor) {
+      this.assertPermission(actor, 'harvest:read');
+      const body = String(html || '');
+      if (!body.trim()) throw fail(ERROR_CODES.INVALID_ARGUMENT, '快照 HTML 内容为空');
+      const adapter = site_adapter
+        ? SITE_ADAPTERS.find((a) => a.id === site_adapter)
+        : selectSiteAdapter(url);
+      if (!adapter) {
+        throw fail(ERROR_CODES.INVALID_ARGUMENT,
+          '未匹配到站点适配器，请指定 site_adapter 或提供受支持的公开源 URL',
+          { supported: SITE_ADAPTERS.map((a) => a.id) });
+      }
+      let items = [];
+      let mode = 'list';
+      if (typeof adapter.list === 'function') {
+        try { items = adapter.list(body, { url: url || '' }) || []; } catch (_) { items = []; }
+      }
+      if (!items.length) {
+        mode = 'detail';
+        try { items = adapter.parse(body, { url: url || '' }) || []; } catch (_) { items = []; }
+      }
+      return {
+        adapter: adapter.id, adapter_name: adapter.name, mode,
+        count: items.length, offline: true, network_requests: 0,
+        items: items.slice(0, 50),
+      };
+    },
+
+    /** 采集告警写入（同日期+规则+告警码去重：只保留一条 open 记录并累加 occurrences） */
+    _recordHarvestAlert(orgId, { date, rule, crawlRunId, code, message, sourceUrl, httpStatus, actor, requestId }) {
+      const open = this.store.list('harvest_alerts', orgId)
+        .find((x) => x.date === date && x.rule_id === rule.id && x.code === code && x.status === 'open');
+      if (open) {
+        return this.store.update('harvest_alerts', open.id, orgId, {
+          message, crawl_run_id: crawlRunId,
+          http_status: httpStatus || open.http_status || null,
+          occurrences: (Number(open.occurrences) || 1) + 1,
+          last_seen_at: now(),
+        }, { actor: actor.id, requestId });
+      }
+      const alert = createEntity({ prefix: 'hal', orgId, status: 'open', createdBy: actor.id,
+        data: { date, rule_id: rule.id, rule_name: rule.name, crawl_run_id: crawlRunId,
+          code, message, source_url: sourceUrl || null,
+          source_kind: sourceUrl ? 'public_url' : 'demo_source',
+          http_status: httpStatus || null, occurrences: 1,
+          first_seen_at: now(), last_seen_at: now(),
+          site_adapter: rule.site_adapter || null } });
+      this.store.insert('harvest_alerts', alert);
+      return alert;
     },
 
     /** 单条商机按规则做条件甄选并留痕（可重复执行：更新同一商机的甄选结论） */
@@ -365,7 +433,7 @@ function attachHarvest(DomainService) {
             source_kind: fetcher || this._crawlFetcher ? 'injected' : (rule.source_url ? 'public_url' : 'demo_source'),
             trigger: a.id === 'system' ? 'scheduler' : 'manual',
             fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, error: null,
-            degraded: false, alert_code: null, alert_message: null } });
+            degraded: false, blocked: false, http_status: null, alert_code: null, alert_message: null } });
         this.store.insert('crawl_runs', run);
 
         let notices = [];
@@ -373,10 +441,27 @@ function attachHarvest(DomainService) {
         try {
           notices = (await this._fetchPublicNotices(rule, day)) || [];
         } catch (e) {
-          const failed = this.store.update('crawl_runs', run.id, orgId,
-            { status: 'failed', error: String(e.message || e) },
+          // 拒绝访问（401/403/407/429）：按合规红线不绕过、不重试，显式 blocked + 告警，当日可重试
+          const blocked = !!(e && e.code === 'SOURCE_BLOCKED');
+          const code = blocked ? 'SOURCE_BLOCKED' : 'SOURCE_ERROR';
+          const httpStatus = e && e.httpStatus ? e.httpStatus : null;
+          const message = blocked
+            ? `公开源拒绝访问（HTTP ${httpStatus || '?'}），按合规红线不绕过、不重试：${rule.source_url}；请改用官方公开列表入口、人工链接或上传页面快照`
+            : String((e && e.message) || e);
+          const alert = this._recordHarvestAlert(orgId, { date: day, rule, crawlRunId: run.id, code, message,
+            sourceUrl: rule.source_url || null, httpStatus, actor: a, requestId });
+          const patch = blocked
+            ? { status: 'blocked', blocked: true, http_status: httpStatus, error: message,
+              alert_code: code, alert_message: message, completed_at: now() }
+            : { status: 'failed', error: message, alert_code: code, alert_message: message, completed_at: now() };
+          const updated = this.store.update('crawl_runs', run.id, orgId, patch,
             { actor: a.id, transitionKind: 'crawl_run', requestId });
-          out.push({ rule_id: rule.id, crawl_run_id: failed.id, error: failed.error });
+          this.store.audit({ orgId, actor: a.id, action: blocked ? 'daily_harvest_blocked' : 'daily_harvest_failed',
+            targetType: 'crawl_runs', targetId: run.id,
+            after: { crawl_date: day, rule_id: rule.id, code, http_status: httpStatus, alert_id: alert.id }, requestId });
+          out.push({ rule_id: rule.id, crawl_run_id: run.id, status: updated.status,
+            blocked, failed: !blocked, alert_id: alert.id, alert_code: code, alert_message: message,
+            error: message, fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, skipped: false });
           continue;
         }
 
@@ -386,11 +471,8 @@ function attachHarvest(DomainService) {
           const message = rule.source_url
             ? `公开源未解析出任何公告（0 条），疑似页面结构变更或入口不可用：${rule.source_url}`
             : '本地公开源当日返回 0 条公告，请核对数据源配置';
-          const alert = createEntity({ prefix: 'hal', orgId, status: 'open', createdBy: a.id,
-            data: { date: day, rule_id: rule.id, rule_name: rule.name, crawl_run_id: run.id,
-              code, message, source_url: rule.source_url || null, source_kind: run.source_kind,
-              site_adapter: rule.site_adapter || null } });
-          this.store.insert('harvest_alerts', alert);
+          const alert = this._recordHarvestAlert(orgId, { date: day, rule, crawlRunId: run.id, code, message,
+            sourceUrl: rule.source_url || null, actor: a, requestId });
           const degraded = this.store.update('crawl_runs', run.id, orgId,
             { status: 'degraded', degraded: true, alert_code: code, alert_message: message,
               fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, completed_at: now() },

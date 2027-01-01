@@ -183,6 +183,227 @@ function parseHefeiDetail(html, { url = '' } = {}) {
   }];
 }
 
+/** 把 HTML 片段转成按块切分的纯文本行，便于字段抽取 */
+function htmlToLines(html) {
+  const text = String(html || '')
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(p|div|br|h[1-6]|li|tr|td|th)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ');
+  return decodeEntities(text).split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+}
+
+/** 从若干行里按「键：值」取值（只取第一个命中） */
+function lineField(lines, keys, { maxLen = 120 } = {}) {
+  for (const ln of lines) {
+    for (const k of keys) {
+      const re = new RegExp(`(?:^|[\\d.、\\s])${k}\\s*[：:]\\s*(.+)$`);
+      const m = re.exec(ln);
+      if (m) {
+        const v = m[1].trim().slice(0, maxLen);
+        if (v) return v;
+      }
+    }
+  }
+  return null;
+}
+
+/** 取「小节标题下一行的 名称：xxx」形式（如 1.采购人信息 / 名称：xxx） */
+function sectionNameField(lines, headerRe) {
+  for (let i = 0; i < lines.length; i++) {
+    if (!headerRe.test(lines[i])) continue;
+    for (let j = i + 1; j < Math.min(lines.length, i + 4); j++) {
+      const m = /^名称\s*[：:]\s*(.+)$/.exec(lines[j]);
+      if (m) return m[1].trim();
+      if (/^\d+[.、]/.test(lines[j])) break;
+    }
+  }
+  return null;
+}
+
+/** 金额文本（99.04万元 / 1,200,000元）转为元 */
+function moneyOf(text) {
+  if (!text) return null;
+  const m = /([\d,]+(?:\.\d+)?)\s*(万元|万|元)/.exec(String(text).replace(/\s+/g, ''));
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, ''));
+  if (!Number.isFinite(n)) return null;
+  return /万/.test(m[2]) ? Math.round(n * 10000 * 100) / 100 : n;
+}
+
+/** 优先取「项目联系人 / 项目联系方式」小节里的电话，避免误取采购人总机 */
+function contactPhoneField(lines) {
+  for (let i = 0; i < lines.length; i++) {
+    if (/^(?:项目)?联系人\s*[：:]/.test(lines[i]) || /项目联系方式/.test(lines[i])) {
+      for (let j = i; j < Math.min(lines.length, i + 3); j++) {
+        const m = /(?:电话|联系电话|联系方式|手机)\s*[：:]\s*(.+)$/.exec(lines[j]);
+        if (m) return m[1].trim().slice(0, 60);
+      }
+    }
+  }
+  return lineField(lines, ['联系电话', '联系方式', '电话'], { maxLen: 60 });
+}
+
+/** 在含截止/开标语义的行及其后 3 行内找 YYYY-MM-DD */
+function findDeadline(lines) {
+  const pick = (s) => {
+    // Word 导出的公告常把数字拆到多个 span，去标签后会出现「202 7 年 01 月」，这里先压掉数字间空白
+    const flat = String(s).replace(/(\d)\s+(?=\d)/g, '$1');
+    const m = /(\d{4})\s*[年/\-.]\s*(\d{1,2})\s*[月/\-.]\s*(\d{1,2})/.exec(flat);
+    if (!m) return null;
+    return `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
+  };
+  const rank = [
+    /(?:投标|响应|申请|递交|提交)[^，。；]{0,12}截止时间/,
+    /截止时间|截止日期/,
+    /开标时间|开启时间/,
+  ];
+  for (const re of rank) {
+    for (let i = 0; i < lines.length; i++) {
+      if (!re.test(lines[i])) continue;
+      // 排除「获取/领取/下载时间」这类起始日，避免把开始时间当截止时间
+      if (/获取时间|领取|下载时间|报名时间/.test(lines[i]) && !/开标/.test(lines[i])) continue;
+      const kw = /截止时间|截止日期|开标时间|开启时间/.exec(lines[i]);
+      if (kw) {
+        const after = pick(lines[i].slice(kw.index));
+        if (after) return after;
+      }
+      for (let j = i + 1; j < Math.min(lines.length, i + 4); j++) {
+        const d = pick(lines[j]);
+        if (d) return d;
+        if (/^[一二三四五六七八九十]+、|^附|^第/.test(lines[j])) break;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 解析安徽省公共资源交易平台列表页（服务端渲染，region=340100 为合肥市）。
+ * 返回列表级条目；详情字段由详情片段接口补全。
+ */
+function parseAhList(html, { url = '' } = {}) {
+  const text = String(html || '');
+  const out = [];
+  const itemRe = /<li\b[^>]*class\s*=\s*["'][^"']*list-item[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi;
+  let m;
+  while ((m = itemRe.exec(text))) {
+    const block = m[1];
+    const hrefMatch = /<a\b[^>]*href\s*=\s*["']([^"']+)["']/i.exec(block);
+    if (!hrefMatch) continue;
+    const href = decodeEntities(hrefMatch[1]);
+    const areaRaw = stripTags((/class\s*=\s*["'][^"']*\barea\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i.exec(block) || [])[1] || '');
+    const titleAttr = /class\s*=\s*["'][^"']*\btitle\b[^"']*["'][^>]*\btitle\s*=\s*["']([^"']+)["']/i.exec(block);
+    const titleSpan = stripTags((/class\s*=\s*["'][^"']*\btitle\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i.exec(block) || [])[1] || '');
+    const title = decodeEntities(titleAttr ? titleAttr[1] : titleSpan).trim();
+    if (!title) continue;
+    const dateRaw = stripTags((/class\s*=\s*["'][^"']*\bdate\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i.exec(block) || [])[1] || '');
+    const publishDate = /\d{4}-\d{2}-\d{2}/.test(dateRaw) ? dateRaw.match(/\d{4}-\d{2}-\d{2}/)[0] : null;
+    const label = (/【([^】]+)】/.exec(areaRaw) || [])[1] || '';
+    const seg = label.split(/[-－—]/).map((s) => s.trim()).filter(Boolean);
+    const city = seg[0] || '';
+    const district = seg[1] || '';
+    const noticeLabel = seg[2] || '';
+    const isHefei = /合肥/.test(city) || /合肥/.test(district);
+    let abs = href;
+    try { abs = new URL(href, url || 'https://ggzy.ah.gov.cn/').toString(); } catch (_) { /* 保留原始 href */ }
+    const channel = /\/zfcg\//i.test(abs) ? 'zfcg' : /\/jsgc\//i.test(abs) ? 'jsgc' : 'other';
+    out.push({
+      title,
+      area_label: label || null,
+      city: city || null,
+      district: district || null,
+      notice_label: noticeLabel || null,
+      region: isHefei ? '安徽合肥' : ('安徽' + city),
+      platform: isHefei ? '安徽合肥公共资源交易中心' : '安徽省公共资源交易中心',
+      procurement_method: '',
+      publish_date: publishDate,
+      notice_no: null,
+      source_url: abs,
+      notice_type: /中标|成交|结果/.test(noticeLabel + title) ? 'result'
+        : /补疑|更正|澄清/.test(title) ? 'addendum' : 'tender',
+      channel,
+      list_channel: channel,
+      parse_confidence: 0.4,
+    });
+  }
+  return out;
+}
+
+/** 解析安徽省公共资源交易平台详情片段（官方页面自身调用的 *DetailSub 返回的 HTML） */
+function parseAhDetailFragment(html, { url = '' } = {}) {
+  const text = String(html || '');
+  if (!text.trim()) return [];
+  const lines = htmlToLines(text);
+  if (!lines.length) return [];
+
+  const title = stripTags(
+    (/class\s*=\s*["'][^"']*article-title[^"']*["'][^>]*>([\s\S]*?)<\/(?:p|h[1-6]|div)>/i.exec(text) || [])[1]
+    || (/<[^>]*\bid\s*=\s*["']title["'][^>]*>([\s\S]*?)<\//i.exec(text) || [])[1]
+    || '',
+  ) || lines[0].slice(0, 120);
+
+  const publishRaw = (/公告时间\s*[：:]\s*(\d{8})/.exec(lines.join(' ')) || [])[1];
+  const publishDate = publishRaw ? `${publishRaw.slice(0, 4)}-${publishRaw.slice(4, 6)}-${publishRaw.slice(6, 8)}` : null;
+  const original = (/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>\s*原文链接/i.exec(text) || [])[1];
+
+  const projectNoRaw = lineField(lines, ['项目编号', '招标项目编号', '采购项目编号', '项目代码', '招标编号'], { maxLen: 60 });
+  const projectNo = projectNoRaw ? projectNoRaw.replace(/\s+/g, '') : null;
+  const projectName = lineField(lines, ['项目名称', '招标项目名称', '采购项目名称'], { maxLen: 160 })
+    || title.replace(/招标公告|采购公告|竞争性磋商公告|公开招标公告|单一来源公告|询价公告|公告$/g, '').trim();
+  const budgetText = lineField(lines, ['预算金额', '项目预算', '最高限价', '合同估算价', '控制价'], { maxLen: 60 });
+  const budget = moneyOf(budgetText);
+  const methodMatch = /(公开招标|竞争性磋商|竞争性谈判|单一来源|邀请招标|询价|竞价)/.exec(title);
+  const purchaser = lineField(lines, ['采购人', '招标人', '采购单位'], { maxLen: 80 })
+    || sectionNameField(lines, /^\d+[.、]?\s*(?:采购人|招标人)(?:信息)?\s*$/)
+    || sectionNameField(lines, /(?:采购人|招标人)(?:信息)/);
+  const agency = lineField(lines, ['采购代理机构', '代理机构', '招标代理机构'], { maxLen: 80 })
+    || sectionNameField(lines, /(?:采购代理|招标代理)(?:机构)?(?:信息)?\s*$/);
+  const contactName = lineField(lines, ['项目联系人', '联系人'], { maxLen: 40 });
+  const contactPhone = contactPhoneField(lines);
+
+  return [{
+    title,
+    project_name: projectName,
+    notice_no: projectNo,
+    platform: null,
+    region: null,
+    procurement_method: methodMatch ? methodMatch[1] : '',
+    eval_method: '',
+    budget,
+    deadline: findDeadline(lines),
+    publish_date: publishDate,
+    source_url: url || null,
+    original_url: original ? decodeEntities(original) : null,
+    notice_type: /补疑|更正|澄清/.test(title) ? 'addendum' : 'tender',
+    tenderer: purchaser,
+    agency,
+    contact: { name: contactName, phone: contactPhone },
+    parse_confidence: title && projectNo ? 0.9 : 0.6,
+    site_adapter: 'ah-ggzy',
+  }];
+}
+
+/**
+ * 安徽省公共资源交易平台详情片段请求推导：
+ * 官方详情页自身通过 POST /{channel}/newDetailSub（type=bulletin|tender，无鉴权、无会话）加载正文。
+ */
+function ahDetailRequest(item, { url = '' } = {}) {
+  const raw = (item && (item.detail_url || item.source_url)) || url;
+  let u;
+  try { u = new URL(String(raw || '')); } catch (_) { return null; }
+  const guid = u.searchParams.get('guid');
+  if (!guid) return null;
+  const chan = /\/zfcg\//.test(u.pathname) ? 'zfcg' : /\/jsgc\//.test(u.pathname) ? 'jsgc' : null;
+  if (!chan) return null;
+  const type = u.searchParams.get('type') || (chan === 'zfcg' ? 'bulletin' : 'tender');
+  return {
+    method: 'POST',
+    url: `${u.origin}/${chan}/newDetailSub`,
+    form: { type, bulletinNature: u.searchParams.get('bulletinNature') || '1', guid, statusGuid: '' },
+  };
+}
+
 const SITE_ADAPTERS = Object.freeze([{
   id: 'hefei-ggzy',
   name: '合肥公共资源交易网（全国公共资源交易平台 安徽省·合肥市）',
@@ -190,6 +411,19 @@ const SITE_ADAPTERS = Object.freeze([{
   supports_list: false,
   list_note: '目录列表页对非浏览器请求返回 403；按合规红线不绕过，仅支持公开详情页（announcement detail URL）与后续官方数据接口',
   parse(html, opts) { return parseHefeiDetail(html, opts); },
+}, {
+  id: 'ah-ggzy',
+  name: '安徽省公共资源交易平台（合肥市数据聚合，官方公开列表与详情片段）',
+  hosts: ['ggzy.ah.gov.cn'],
+  supports_list: true,
+  list_note: '官方服务端渲染列表（region=340100 为合肥市），详情正文由页面自身公开片段接口返回；不携带登录态、不绕过任何拒绝响应',
+  list: parseAhList,
+  detailRequest: ahDetailRequest,
+  parse(html, opts) { return parseAhDetailFragment(html, opts); },
+  list_urls: {
+    '政府采购-合肥市': 'https://ggzy.ah.gov.cn/zfcg/list?region=340100',
+    '工程建设-合肥市': 'https://ggzy.ah.gov.cn/jsgc/list?region=340100',
+  },
 }]);
 
 function selectSiteAdapter(url, explicitId) {
@@ -200,4 +434,7 @@ function selectSiteAdapter(url, explicitId) {
   return SITE_ADAPTERS.find((a) => (a.hosts || []).some((h) => host === h || host.endsWith('.' + h))) || null;
 }
 
-module.exports = { SITE_ADAPTERS, selectSiteAdapter, parseHefeiDetail, stripTags };
+module.exports = {
+  SITE_ADAPTERS, selectSiteAdapter, parseHefeiDetail, stripTags,
+  parseAhList, parseAhDetailFragment, ahDetailRequest,
+};

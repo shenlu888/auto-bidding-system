@@ -169,9 +169,10 @@ const STATE_MACHINES = Object.freeze({
     paused: ['active'],
   },
   crawl_run: {
-    running: ['completed', 'failed', 'degraded'],
+    running: ['completed', 'failed', 'degraded', 'blocked'],
     failed: ['running'],
     degraded: [],
+    blocked: [],
     completed: [],
   },
   feasibility_check: {
