@@ -42,8 +42,11 @@ function buildRoutes(domain) {
     domain.getFile(orgId, pathname.split('/').pop(), actor));
   reg('DELETE', `${P}/files/:id`, ({ orgId, actor, requestId, pathname }) =>
     domain.deleteFile(orgId, pathname.split('/')[4], { ...actor, requestId }, requestId));
-  reg('POST', `${P}/files/:id/restore`, ({ orgId, actor, requestId, pathname }) =>
-    domain.restoreFile(orgId, pathname.split('/').slice(-2)[0], { ...actor, requestId }, requestId), true);
+  reg('POST', `${P}/files/:id/restore`, ({ orgId, body, actor, requestId, pathname }) => {
+    const id = pathname.split('/').slice(-2)[0];
+    domain.assertFileVersion(orgId, id, body.expected_version, actor);
+    return domain.restoreFile(orgId, id, { ...actor, requestId }, requestId);
+  }, true);
   reg('GET', `${P}/files/versions`, ({ orgId, actor, url }) =>
     domain.getFileVersions(orgId, url.searchParams.get('name'), url.searchParams.get('project_id'), actor));
   reg('POST', `${P}/files/:id/classify`, ({ orgId, body, actor, requestId, pathname }) =>

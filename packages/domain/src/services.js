@@ -222,6 +222,24 @@ class DomainService {
     return e;
   }
 
+  auditFileDownload(orgId, id, actor, requestId) {
+    this.assertPermission(actor, 'file:read');
+    const file = this.store.get('files', id, orgId);
+    this.store.audit({ orgId, actor: actor.id, action: 'file_download', targetType: 'files', targetId: id,
+      after: { version: file.version, sha256: file.sha256 }, requestId });
+    return file;
+  }
+
+  assertFileVersion(orgId, id, expectedVersion, actor) {
+    this.assertPermission(actor, 'file:update');
+    const file = this.store.state.files[id];
+    if (!file || file.org_id !== orgId) throw fail(ERROR_CODES.NOT_FOUND, `files 不存在：${id}`);
+    if (expectedVersion !== undefined && Number(expectedVersion) !== file.version) {
+      throw fail(ERROR_CODES.VERSION_CONFLICT, '文件版本已变化，请刷新后重试', { expected: Number(expectedVersion), actual: file.version });
+    }
+    return file;
+  }
+
   completeFileScan(orgId, id, decision, actor, requestId) {
     this.assertPermission(actor, 'file:update');
     const file = this.store.get('files', id, orgId);

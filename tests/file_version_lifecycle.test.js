@@ -14,6 +14,7 @@ test('文件版本替换、逻辑删除与恢复', async () => {
     const upload = async (text) => req(port, 'POST', '/api/v1/files/upload', { project_id: pid, name: '同名文件.txt', content_base64: Buffer.from(text).toString('base64') });
     const a = await upload('v1'); const b = await upload('v2'); assert.equal(a.json.data.version, 1); assert.equal(b.json.data.version, 2); assert.notEqual(a.json.data.storage_key, b.json.data.storage_key);
     const del = await req(port, 'DELETE', `/api/v1/files/${a.json.data.id}`); assert.equal(del.status, 200);
-    const restore = await req(port, 'POST', `/api/v1/files/${a.json.data.id}/restore`, {}); assert.equal(restore.status, 200); assert.equal(restore.json.data.deleted, false);
+    const stale = await req(port, 'POST', `/api/v1/files/${a.json.data.id}/restore`, { expected_version: 1 }); assert.equal(stale.status, 409);
+    const restore = await req(port, 'POST', `/api/v1/files/${a.json.data.id}/restore`, { expected_version: 2 }); assert.equal(restore.status, 200); assert.equal(restore.json.data.deleted, false);
   } finally { await new Promise((r) => server.close(r)); await fs.rm(dir, { recursive: true, force: true }); }
 });

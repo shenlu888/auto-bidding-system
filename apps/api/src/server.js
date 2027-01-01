@@ -26,6 +26,9 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
     const requestId = newRequestId();
     try {
       const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const maxRequestBytes = Number(process.env.MAX_REQUEST_BYTES || 2 * 1024 * 1024);
+      const contentLength = Number(req.headers['content-length'] || 0);
+      if (contentLength > maxRequestBytes) throw fail(ERROR_CODES.INVALID_ARGUMENT, '请求体超过大小限制');
       // 静态工作台（同源）
       if (staticDir && !url.pathname.startsWith('/api/') && url.pathname !== '/health') {
         const rel = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
@@ -82,9 +85,22 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
         const id = pathname.split('/')[4];
         const file = domain.getFile(orgId, id, actor);
         if (file.scan_status !== 'clean') throw fail(ERROR_CODES.INVALID_STATE, '文件尚未通过扫描，禁止下载');
+        domain.auditFileDownload(orgId, id, actor, requestId);
         const data = await storage.get(file.storage_key);
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${encodeURIComponent(file.name)}"`, 'Content-Length': data.length });
-        return res.end(data);
+        const range = req.headers.range;
+        let bodyData = data; let statusCode = 200; const headers = { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' };
+        if (range) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+          if (!match) throw fail(ERROR_CODES.INVALID_ARGUMENT, 'Range 请求格式无效');
+          let start = match[1] ? Number(match[1]) : Math.max(0, data.length - Number(match[2]));
+          let end = match[2] && match[1] ? Number(match[2]) : data.length - 1;
+          if (start > end || start >= data.length || end >= data.length) throw fail(ERROR_CODES.INVALID_ARGUMENT, 'Range 超出文件范围');
+          bodyData = data.subarray(start, end + 1); statusCode = 206;
+          headers['Content-Range'] = `bytes ${start}-${end}/${data.length}`;
+        }
+        headers['Content-Length'] = bodyData.length;
+        res.writeHead(statusCode, headers);
+        return res.end(bodyData);
       }
 
       // 健康检查无需鉴权
@@ -126,12 +142,18 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let data = '';
+    const chunks = [];
+    let size = 0;
+    let oversized = false;
+    const max = Number(process.env.MAX_REQUEST_BYTES || 2 * 1024 * 1024);
     req.on('data', (chunk) => {
-      data += chunk;
-      if (data.length > 2 * 1024 * 1024) reject(fail(ERROR_CODES.INVALID_ARGUMENT, '请求体过大'));
+      size += chunk.length;
+      if (size > max) { oversized = true; chunks.length = 0; return; }
+      if (!oversized) chunks.push(chunk);
     });
-    req.on('end', () => resolve(data));
+    req.on('end', () => oversized
+      ? reject(fail(ERROR_CODES.INVALID_ARGUMENT, '请求体超过大小限制'))
+      : resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
 }
