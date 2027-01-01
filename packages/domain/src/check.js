@@ -54,6 +54,23 @@ function attachCheck(DomainService) {
       for (const s of sections.filter((x) => x.pending_items && x.pending_items.length)) {
         findings.push(mk('major', '评分项响应', 'SECTION_PENDING_ITEMS', `章节存在待确认占位项：${s.chapter}`, { type: 'sections', id: s.id }));
       }
+      // 2.1) 要求响应闭环（Iteration 9 · E2）：资格/评分/废标要求必须被已确认章节逐条响应
+      const REQUIRED_KINDS = ['qualification', 'scoring', 'disqualification'];
+      const confirmedReqs = elements.filter((e) => REQUIRED_KINDS.includes(e.kind) && e.status === 'confirmed');
+      const respondedIds = new Set();
+      for (const s of sections.filter((x) => x.status === 'confirmed')) {
+        for (const r of (s.responses || [])) {
+          if (r && r.requirement_id && r.response_status === '满足') respondedIds.add(r.requirement_id);
+        }
+      }
+      if (!confirmedReqs.length) {
+        findings.push(mk('blocking', '要求响应闭环', 'NO_CONFIRMED_REQUIREMENTS',
+          '未确认任何资格/评分/废标要求，无法证明已逐条响应招标文件'));
+      }
+      for (const req of confirmedReqs.filter((e) => !respondedIds.has(e.id))) {
+        findings.push(mk('blocking', '要求响应闭环', 'REQUIREMENT_UNRESPONDED',
+          `招标要求未被已确认章节响应：${req.title}`, { type: 'elements', id: req.id }));
+      }
       // 3) 废标项
       const vElems = elements.filter((e) => e.kind === 'veto' || e.kind === 'disqualification');
       for (const e of vElems.filter((x) => x.status !== 'confirmed')) findings.push(mk('blocking', '废标项', 'VETO_UNCONFIRMED', `废标项未勾选复核：${e.title}`, { type: 'elements', id: e.id }));

@@ -274,6 +274,11 @@ function buildRoutes(domain) {
   reg('POST', `${P}/crawl-runs/trigger`, ({ orgId, body, actor, requestId }) =>
     domain.runDailyHarvest(orgId, { date: body.date, ruleId: body.rule_id || body.ruleId,
       force: body.force === true, actor: { ...actor, requestId }, requestId }));
+  reg('GET', `${P}/harvest-alerts`, ({ orgId, actor, url }) =>
+    domain.listHarvestAlerts(orgId, actor, {
+      date: url.searchParams.get('date') || undefined,
+      status: url.searchParams.get('status') || undefined,
+    }));
   reg('GET', `${P}/crawl-runs`, ({ orgId, actor, url }) =>
     domain.listCrawlRuns(orgId, actor, { date: url.searchParams.get('date') || undefined }));
   reg('GET', `${P}/daily-briefs/latest`, ({ orgId, actor, url }) =>

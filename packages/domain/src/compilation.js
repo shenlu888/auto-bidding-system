@@ -46,15 +46,45 @@ function buildApprovalSteps() {
   }));
 }
 
+const KIND_LABEL = Object.freeze({
+  qualification: '资格条件', scoring: '评分项', disqualification: '废标/否决项',
+  time_node: '时间节点', risk: '风险/商务条款', general: '一般响应',
+});
+
+function evidenceLabel(ev) {
+  return ev.name || ev.project_name || ev.title || ev.item_name || ev.material_name || ev.company_name || ev.id;
+}
+
+function evidenceSentence(ev) {
+  const src = ev.source_file ? `《${ev.source_file}》` : '企业资料库';
+  const page = ev.source_page ? ` 第${ev.source_page}页` : '';
+  const until = ev.valid_until ? `（有效期至 ${String(ev.valid_until).slice(0, 10)}）` : '';
+  return `${evidenceLabel(ev)}（来源：${src}${page}${until}）`;
+}
+
+/** 章节名 → 该章节应逐条响应的要素类型；null 表示不限（业绩/综合类章节） */
+function chapterKindFilter(chapter) {
+  const c = String(chapter || '');
+  if (/技术|实施方案|方案|服务|工艺|质量|供货|产能|售后/.test(c)) {
+    return ['scoring', 'disqualification', 'time_node', 'risk'];
+  }
+  if (/资格|资质|商务|报价|业绩/.test(c)) {
+    return ['qualification', 'disqualification', 'risk', 'time_node'];
+  }
+  return null;
+}
+
 /**
- * 纯函数：基于招标要素 + 公司有效证据生成章节草稿。
- * 严格引用模式下绝不编造证书/业绩/数字，无证据则标记待确认与风险。
+ * 纯函数：基于招标要求（要素）+ 公司有效证据生成章节草稿。
+ * Iteration 9 · E1：严格引用模式下按「要求 → 响应 → 证据」逐条成文，不拼接无主语证据句；
+ * 要素未确认或缺少证据时响应状态为"待确认"并进入 pending_items，确认门禁会拦截。
  */
 function generateSectionContent({ chapter, elements = [], evidence = [], mode = 'strict' }) {
   if (!GENERATION_MODES.includes(mode)) throw fail(ERROR_CODES.INVALID_ARGUMENT, `未知生成模式：${mode}`);
   const validEvidence = evidence.filter((e) => e.status !== 'expired' && !e.expired && !isExpired(e.valid_until));
   const citations = validEvidence.map((e) => ({
-    id: e.id, source_file: e.source_file || null, source_page: e.source_page || null, version: e.version,
+    id: e.id, name: evidenceLabel(e), source_file: e.source_file || null,
+    source_page: e.source_page || null, version: e.version,
   }));
   const pendingItems = [];
   const risks = [];
@@ -63,40 +93,64 @@ function generateSectionContent({ chapter, elements = [], evidence = [], mode = 
     return {
       mode, chapter, title: chapter, body: `【${chapter}】章节结构已生成，待人工填写。`,
       citations: [], pending_items: ['正文待填写', '证据待引用'], risks: ['仅结构模式，禁止直接导出'],
-      generation_status: 'skeleton',
+      generation_status: 'skeleton', responses: [],
     };
   }
 
-  // 从要素中提取需响应的强制项
-  const mustElements = elements.filter((e) => e.is_must === true || e.must === true || /必须|不得|废标|否决/.test(e.title || ''));
-  for (const el of mustElements) {
-    risks.push(`强制/废标要素需响应：${el.title}`);
-  }
+  const kinds = chapterKindFilter(chapter);
+  let relevant = kinds ? elements.filter((el) => kinds.includes(el.kind)) : elements.slice();
+  if (!relevant.length && elements.length) relevant = elements.slice();
+  const hasEvidence = validEvidence.length > 0;
+  const evidenceText = hasEvidence ? validEvidence.map(evidenceSentence).join('；') : '';
 
-  // 仅使用有来源的有效证据拼装正文，数字全部来自库
-  const bodyParts = [];
-  if (validEvidence.length === 0) {
+  const buildResponse = (el) => {
+    const confirmed = !el || el.status === 'confirmed';
+    if (el && !confirmed) pendingItems.push(`招标要求待人工确认：${el.title}`);
+    const ok = confirmed && hasEvidence;
+    return {
+      requirement_id: el ? el.id : null,
+      requirement_kind: el ? el.kind : 'general',
+      requirement: el ? el.title : `按${chapter}要求提供有效证明资料`,
+      requirement_detail: el && el.detail ? el.detail : null,
+      response_status: ok ? '满足' : '待确认',
+      deviation: ok ? '无偏离' : null,
+      response_text: ok
+        ? `我方响应满足该项要求，证明依据：${evidenceText}`
+        : '待补充有效证据并确认招标要求后响应（严格引用模式禁止编造资质/业绩/数字）',
+      evidence_ids: hasEvidence ? validEvidence.map((e) => e.id) : [],
+    };
+  };
+
+  const responses = relevant.length ? relevant.map(buildResponse) : [buildResponse(null)];
+  if (!hasEvidence) {
     pendingItems.push('未找到有效企业证据，禁止编造资质/业绩/数字');
     risks.push('证据缺失：严格引用模式下不得生成事实性陈述');
-  } else {
-    for (const ev of validEvidence) {
-      const label = ev.name || ev.project_name || ev.title || ev.item_name || ev.material_name || ev.company_name || ev.id;
-      bodyParts.push(`根据企业资料库（${ev.source_file || '来源待补'}${ev.source_page ? ' 第' + ev.source_page + '页' : ''}）：${label}`);
-    }
   }
+  const mustElements = relevant.filter((e) => e.is_must === true || e.must === true || /必须|不得|废标|否决/.test(e.title || ''));
+  for (const el of mustElements) risks.push(`强制/废标要素需响应：${el.title}`);
   if (mode === 'draft' && mustElements.length) {
-    bodyParts.push('【草拟待核实】须逐条核对招标文件强制要素后再定稿。');
     pendingItems.push('扩展草拟内容需人工核实');
+    risks.push('草拟内容须逐条核对招标文件强制要素后再定稿');
   }
+
+  const lines = [`【${chapter}】`, '', '一、招标要求与逐条响应'];
+  responses.forEach((r, i) => {
+    lines.push(`${i + 1}. 要求（${KIND_LABEL[r.requirement_kind] || r.requirement_kind}）：${r.requirement}`);
+    lines.push(`   响应状态：${r.response_status}${r.deviation ? '（' + r.deviation + '）' : ''}`);
+    lines.push(`   响应内容：${r.response_text}`);
+  });
+  if (mode === 'draft' && mustElements.length) lines.push('', '【草拟待核实】须逐条核对招标文件强制要素后再定稿。');
 
   return {
     mode, chapter, title: chapter,
-    body: bodyParts.join('\n') || `【${chapter}】待补充有效证据后生成。`,
+    body: lines.join('\n'),
     citations,
+    responses,
+    requirement_ids: responses.filter((r) => r.requirement_id && r.response_status === '满足').map((r) => r.requirement_id),
     pending_items: pendingItems,
     risks,
-    generation_status: validEvidence.length ? 'draft' : 'needs_evidence',
-    rule_version: 'compile_v1',
+    generation_status: hasEvidence ? 'draft' : 'needs_evidence',
+    rule_version: 'compile_v2',
   };
 }
 
@@ -207,6 +261,26 @@ function attachCompilation(DomainService) {
       }
       const to = decision === 'reject' ? 'rejected' : decision === 'approve' ? 'approved' : null;
       if (!to) throw fail(ERROR_CODES.INVALID_ARGUMENT, 'decision 必须为 approve 或 reject');
+
+      // P0-F1 审批人分离：发起人不得终审/预授权；同一人不得连续两级；单人最多两级；终审与预授权须为未参与前序审批的新审批人
+      if (to === 'approved') {
+        const key = APPROVAL_STEPS[idx].key;
+        const prior = apr.steps.slice(0, idx);
+        const priorApprovers = prior.filter((s) => s.status === 'approved' && s.decided_by).map((s) => s.decided_by);
+        if (apr.created_by && actor.id === apr.created_by && (key === 'final' || key === 'ca_submit')) {
+          throw fail(ERROR_CODES.FORBIDDEN, '审批人分离：审批流发起人不得担任终审或 CA 递交预授权审批人', { step, key, actor_id: actor.id });
+        }
+        if (idx > 0 && priorApprovers.length && priorApprovers[priorApprovers.length - 1] === actor.id) {
+          throw fail(ERROR_CODES.FORBIDDEN, `审批人分离：同一审批人不得连续审批第 ${idx} 级与第 ${Number(step)} 级`, { step, actor_id: actor.id });
+        }
+        if ((key === 'final' || key === 'ca_submit') && priorApprovers.includes(actor.id)) {
+          throw fail(ERROR_CODES.FORBIDDEN, `审批人分离：第 ${step} 级「${APPROVAL_STEPS[idx].label}」须由未参与前序审批的审批人签署`, { step, key, actor_id: actor.id });
+        }
+        if (priorApprovers.filter((id) => id === actor.id).length >= 2) {
+          throw fail(ERROR_CODES.FORBIDDEN, '审批人分离：同一审批人在同一审批流中最多审批两级', { step, actor_id: actor.id });
+        }
+      }
+
       const steps = apr.steps.map((s, i) => i === idx
         ? { ...s, status: to, decided_by: actor.id, decided_at: now(), comment: comment || null }
         : s);

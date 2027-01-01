@@ -8,6 +8,7 @@ const path = require('node:path');
 const { DomainService } = require('../packages/domain/src');
 const { ERROR_CODES } = require('../packages/shared/src');
 const { createServer } = require('../apps/api/src/server');
+const { approveAll, approver, APPROVER_IDS } = require('./helpers');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'abs-p3-'));
 const admin = { id: 'usr_admin', role: 'admin', org_id: 'org_demo' };
@@ -30,6 +31,8 @@ function completeSubmissionChain(d, projectId) {
     items: [{ name: '喷绘布', spec_craft: '520g', qty: 10, unit: '平方米', unit_cost: 18 }], actor: admin });
   d.confirmQuote('org_demo', d.finalizeQuote('org_demo', q.id, {}, admin).id, admin);
   d.freezeQuote('org_demo', q.id, admin);
+  const el = d.addElement({ orgId: 'org_demo', projectId, kind: 'qualification', title: '具备有效营业执照', actor: admin });
+  d.confirmElement('org_demo', el.id, 'approve', admin);
   const sec = d.generateSection({ orgId: 'org_demo', projectId, chapter: '资格响应', mode: 'strict',
     evidenceIds: [rec.id], actor: admin });
   d.reviewSection('org_demo', sec.id, 'confirm', admin);
@@ -156,7 +159,7 @@ test('决策依据卡片：优先级、CA 准入、近三年匹配业绩、风�
     title: '报价不得超过预算，否则废标', actor: admin });
   d.initApproval('org_demo', p.id, admin);
   for (let i = 1; i <= 3; i++) {
-    d.decideApproval('org_demo', p.id, { step: i, decision: 'approve', comment: '同意' }, admin);
+    d.decideApproval('org_demo', p.id, { step: i, decision: 'approve', comment: '同意' }, approver(admin, i - 1));
   }
   const card = d.getDecisionCard('org_demo', { projectId: p.id }, admin);
   assert.equal(card.priority_grade, 'S');
@@ -165,7 +168,7 @@ test('决策依据卡片：优先级、CA 准入、近三年匹配业绩、风�
   assert.ok(card.risk_warnings.some((r) => r.includes('废标红线')));
   assert.equal(card.system_recommendation, '建议放弃'); // 存在废标红线阻断风险
   assert.equal(card.human_decision.status, 'approved');
-  assert.equal(card.human_decision.decided_by, admin.id);
+  assert.equal(card.human_decision.decided_by, APPROVER_IDS[2]);
   assert.equal(card.recommendation_note.includes('不替代'), true);
 });
 
@@ -185,9 +188,7 @@ test('CA 台账与逐项目递交二次确认：审批第 5 级前置、防重�
   d.initApproval('org_demo', p1.id, admin);
   assert.throws(() => d.confirmCaSubmission({ orgId: 'org_demo', projectId: p1.id, confirmCode: 'CA-001', actor: admin }),
     (e) => e.code === ERROR_CODES.INVALID_STATE);
-  for (let i = 1; i <= 5; i++) {
-    d.decideApproval('org_demo', p1.id, { step: i, decision: 'approve' }, admin);
-  }
+  approveAll(d, 'org_demo', p1.id, admin);
   // 新契约：仅 5 级审批通过不足以递交；9 项门禁（冻结报价/章节/检查复核/正式导出/报名）未全绿时阻断
   assert.throws(() => d.confirmCaSubmission({ orgId: 'org_demo', projectId: p1.id, confirmCode: 'CA-001', actor: admin }),
     (e) => e.code === ERROR_CODES.INVALID_STATE && e.message.includes('门禁未全绿'));
@@ -280,7 +281,9 @@ test('Phase 3 HTTP API：报价测算/定稿、决策卡片、CA 递交、报名
     }, viewerHeaders);
     assert.equal(forViewer.code, ERROR_CODES.FORBIDDEN);
 
-    // 证据章节（严格引用）→ 报名 → 5 级审批 → 检查复核 → 正式导出：满足 9 项递交门禁
+    // 招标要求确认 → 证据章节（逐条响应）→ 报名 → 5 级审批 → 检查复核 → 正式导出：满足 9 项递交门禁
+    const el = await post('/api/v1/elements', { project_id: pid, kind: 'qualification', title: '具备有效营业执照' });
+    await post(`/api/v1/elements/${el.data.id}/confirm`, { decision: 'approve' });
     const sec = await post('/api/v1/sections/generate', {
       project_id: pid, chapter: '资格响应', mode: 'strict', evidence_ids: [rec.data.id],
     });
@@ -290,7 +293,10 @@ test('Phase 3 HTTP API：报价测算/定稿、决策卡片、CA 递交、报名
     await post(`/api/v1/registrations/${reg.data.id}/transition`, { status: 'registered' });
     await post(`/api/v1/registrations/${reg.data.id}/transition`, { status: 'deposit_paid' });
     await post('/api/v1/approvals/init', { project_id: pid });
-    for (let i = 1; i <= 5; i++) await post(`/api/v1/approvals/${pid}/decide`, { step: i, decision: 'approve' });
+    for (let i = 1; i <= 5; i++) {
+      await post(`/api/v1/approvals/${pid}/decide`, { step: i, decision: 'approve' },
+        { ...headers, 'X-Actor-Id': APPROVER_IDS[i - 1] });
+    }
     const chk = await post('/api/v1/check-reports', { project_id: pid });
     assert.equal(chk.code, 'OK');
     assert.equal(chk.data.can_export, true);

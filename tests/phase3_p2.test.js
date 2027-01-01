@@ -9,6 +9,7 @@ const path = require('node:path');
 const { DomainService } = require('../packages/domain/src');
 const { ERROR_CODES } = require('../packages/shared/src');
 const { createServer } = require('../apps/api/src/server');
+const { approveAll, APPROVER_IDS } = require('./helpers');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'abs-p2-'));
 const admin = { id: 'usr_admin', role: 'admin', org_id: 'org_demo' };
@@ -24,6 +25,8 @@ function buildReadyProject(d) {
     items: [{ name: '喷绘布', spec_craft: '520g', qty: 10, unit: '平方米', unit_cost: 18 }], actor: admin });
   d.confirmQuote('org_demo', d.finalizeQuote('org_demo', q.id, {}, admin).id, admin);
   d.freezeQuote('org_demo', q.id, admin);
+  const el = d.addElement({ orgId: 'org_demo', projectId: p.id, kind: 'qualification', title: '具备有效营业执照', actor: admin });
+  d.confirmElement('org_demo', el.id, 'approve', admin);
   const sec = d.generateSection({ orgId: 'org_demo', projectId: p.id, chapter: '资格响应', mode: 'strict',
     evidenceIds: [rec.id], actor: admin });
   d.reviewSection('org_demo', sec.id, 'confirm', admin);
@@ -31,7 +34,7 @@ function buildReadyProject(d) {
   d.transitionRegistration('org_demo', reg.id, 'registered', {}, admin);
   d.transitionRegistration('org_demo', reg.id, 'deposit_paid', {}, admin);
   d.initApproval('org_demo', p.id, admin);
-  for (let i = 1; i <= 5; i++) d.decideApproval('org_demo', p.id, { step: i, decision: 'approve' }, admin);
+  approveAll(d, 'org_demo', p.id, admin);
   const chk = d.runPreExportCheck('org_demo', { projectId: p.id }, admin);
   d.reviewCheckReport('org_demo', chk.id, { decision: 'approve' }, admin);
   const exp = d.buildExportPackage('org_demo', { projectId: p.id }, admin);
@@ -149,12 +152,17 @@ test('Phase 3 · P2 HTTP API：7 条路由端到端 + 权限隔离', async () =>
     await post(`/api/v1/quotes/${est.data.id}/finalize`, {});
     await post(`/api/v1/quotes/${est.data.id}/confirm`, {});
     await post(`/api/v1/quotes/${est.data.id}/freeze`, {});
+    const el = await post('/api/v1/elements', { project_id: pid, kind: 'qualification', title: '具备有效营业执照' });
+    await post(`/api/v1/elements/${el.data.id}/confirm`, { decision: 'approve' });
     const sec = await post('/api/v1/sections/generate', { project_id: pid, chapter: '资格响应', mode: 'strict', evidence_ids: [rec.data.id] });
     await post(`/api/v1/sections/${sec.data.id}/review`, { decision: 'confirm' });
     const reg = await post('/api/v1/registrations', { project_id: pid, deposit_amount: 0 });
     await post(`/api/v1/registrations/${reg.data.id}/transition`, { status: 'registered' });
     await post('/api/v1/approvals/init', { project_id: pid });
-    for (let i = 1; i <= 5; i++) await post(`/api/v1/approvals/${pid}/decide`, { step: i, decision: 'approve' });
+    for (let i = 1; i <= 5; i++) {
+      await post(`/api/v1/approvals/${pid}/decide`, { step: i, decision: 'approve' },
+        { ...headers, 'X-Actor-Id': APPROVER_IDS[i - 1] });
+    }
     const chk = await post('/api/v1/check-reports', { project_id: pid });
     await post(`/api/v1/check-reports/${chk.data.id}/review`, { decision: 'approve' });
     const exp = await post('/api/v1/export-packages', { project_id: pid });

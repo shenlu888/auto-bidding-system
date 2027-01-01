@@ -9,6 +9,7 @@ const { ok, err, AppError, newRequestId, makeIdempotencyKey, fail, ERROR_CODES }
 const { buildRoutes } = require('./routes');
 const { startDailyHarvestScheduler } = require('./scheduler');
 const { LocalObjectStorage } = require('../../../packages/storage/src');
+const { extractTextFromBuffer } = require('../../../packages/domain/src/extract');
 
 /**
  * 零依赖 HTTP API 服务。
@@ -76,8 +77,13 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
         const version = previous.length + 1;
         const key = `org/${orgId}/projects/${projectId}/${hash}/${version}/${safeName}`;
         if (!(await storage.exists(key))) await storage.put(key, data);
+        const extracted = extractTextFromBuffer(data, name);
         const file = domain.uploadFile({ orgId, projectId, name, category: bodyNorm.category, size: data.length,
-          storageKey: key, actor: { ...actor, requestId }, requestId });
+          storageKey: key, extractedText: extracted.ok ? extracted.text : null,
+          extractInfo: extracted.ok
+            ? { ok: true, format: extracted.format, chars: extracted.text.length }
+            : { ok: false, format: extracted.format, error: extracted.error },
+          actor: { ...actor, requestId }, requestId });
         file.sha256 = hash;
         return send(res, ok(file, requestId));
       }
@@ -101,6 +107,18 @@ function createServer({ dataDir, staticDir, harvestScheduler = false }) {
         headers['Content-Length'] = bodyData.length;
         res.writeHead(statusCode, headers);
         return res.end(bodyData);
+      }
+      // 正式导出投标文件（Word .docx）下载：仅 exported/archived 且已生成文档的导出包可取
+      if (method === 'GET' && /^\/api\/v1\/export-packages\/[^/]+\/document$/.test(pathname)) {
+        const id = pathname.split('/')[4];
+        const doc = domain.getExportDocument(orgId, id, actor);
+        res.writeHead(200, {
+          'Content-Type': doc.mime || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'Content-Length': doc.buffer.length,
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(doc.name)}`,
+          'X-Document-Sha256': doc.sha256, 'X-Content-Type-Options': 'nosniff',
+        });
+        return res.end(doc.buffer);
       }
 
       // 健康检查无需鉴权

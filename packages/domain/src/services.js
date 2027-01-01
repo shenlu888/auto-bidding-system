@@ -106,7 +106,7 @@ class DomainService {
       }
     }
     // 集合演进：新增集合在旧 state.json 中按需补建
-    for (const c of ['crawl_rules', 'crawl_runs', 'daily_briefs', 'feasibility_checks']) {
+    for (const c of ['crawl_rules', 'crawl_runs', 'daily_briefs', 'feasibility_checks', 'harvest_alerts']) {
       if (!s[c]) { s[c] = {}; changed = true; }
     }
     if (changed) this.store.persist();
@@ -198,13 +198,14 @@ class DomainService {
   }
 
   // ---------- 文件中心 ----------
-  uploadFile({ orgId, projectId, name, category, size, content, storageKey, actor, requestId }) {
+  uploadFile({ orgId, projectId, name, category, size, content, storageKey, extractedText, extractInfo, actor, requestId }) {
     this.assertPermission(actor, 'file:upload');
     this.store.get('projects', projectId, orgId);
     if (!name) throw fail(ERROR_CODES.INVALID_ARGUMENT, '文件名必填');
     const hash = sha256(content != null ? content : `${name}|${size || 0}`);
     const siblings = this.store.list('files', orgId).filter((f) => f.project_id === projectId && f.name === name);
     const version = siblings.length + 1;
+    const text = content != null ? String(content) : (extractedText != null ? String(extractedText) : null);
     const e = createEntity({
       prefix: 'file', orgId, status: 'uploaded', createdBy: actor.id,
       data: {
@@ -213,8 +214,9 @@ class DomainService {
         sha256: hash, version, scan_status: content != null ? 'clean' : 'pending',
         storage_key: storageKey || `org/${orgId}/projects/${projectId}/${hash}/${version}/${name.replace(/[^\w.\-一-龥]/g, '_')}`,
         file_version_id: `filever_${hash.slice(0, 16)}_${version}`,
-        // 演示解析用的文本载荷（截断），供 P2-1 解析后自动抽要素草稿；真实 PDF/Word/OCR 仍待接入
-        content_text: content != null ? String(content).slice(0, 20000) : null,
+        // 解析任务使用的文本载荷：直接传入的文本优先，其次 DOCX/纯文本自动抽取；PDF 等显式记录不支持原因
+        content_text: text != null ? text.slice(0, 20000) : null,
+        extract_info: extractInfo || null,
       },
     });
     this.store.insert('files', e);

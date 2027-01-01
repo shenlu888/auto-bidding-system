@@ -13,12 +13,37 @@ const { now, sha256, fail, ERROR_CODES } = require('../../shared/src');
 
 const SUBMISSION_CHECKLIST = Object.freeze([
   '核对递交包清单文件名、份数与 SHA-256 哈希',
-  '在本机插入合肥优质采 CA KEY 并登录平台',
+  '在本机插入项目对应平台的 CA KEY 并登录平台',
   '按招标文件上传已签发标书、已冻结报价表及资格证明材料',
   '本地完成 CA 签章与加密（系统全程不接触 KEY 与私钥）',
   '保存平台递交回执编号与回执单，返回系统登记回执',
   '授权人复核回执并归档留痕',
 ]);
+
+function buildSubmissionChecklist(platform) {
+  const p = String(platform || '').trim() || '项目所属平台';
+  return SUBMISSION_CHECKLIST.map((item) => (item.includes('CA KEY') ? `在本机插入 ${p} CA KEY 并登录平台` : item));
+}
+
+/** CA 台账是否覆盖指定平台：全平台 / 显式包含 / 同域（安徽合肥） */
+function caCoversPlatform(ca, platform) {
+  if (!ca) return false;
+  const plat = String(platform || '').trim();
+  const scope = String(ca.scope || '').trim();
+  if (scope === '全平台') return true;
+  if (!plat) return false;
+  if (ca.platform === plat) return true;
+  if (!scope) return false;
+  return scope.includes(plat) || plat.includes(scope) || (scope.includes('安徽') && plat.includes('合肥'));
+}
+
+/** 项目所属平台：优先项目自身平台，其次已有 CA 台账平台（兼容未填平台的历史项目） */
+function resolveProjectPlatform(project, caLedger) {
+  const own = String((project && project.platform) || '').trim();
+  if (own) return own;
+  const first = (caLedger || [])[0];
+  return first ? String(first.platform || '').trim() : '';
+}
 
 function round2(n) {
   return +(Number(n) || 0).toFixed(2);
@@ -34,7 +59,14 @@ function computeReadiness(domain, orgId, projectId) {
   const sections = store.list('sections', orgId).filter((s) => s.project_id === projectId);
   const signedSections = sections.filter((s) => s.status === 'confirmed');
   const reg = store.list('registration_ledger', orgId).find((r) => r.project_id === projectId);
-  const ca = store.list('ca_ledger', orgId).find((c) => String(c.platform || '').includes('合肥优质采'));
+  const caLedger = store.list('ca_ledger', orgId).filter((c) => !c.deleted);
+  const projectPlatform = resolveProjectPlatform(project, caLedger);
+  // P0-G1：CA 有效性按项目所属平台匹配，不再硬编码「合肥优质采」
+  const caCandidates = caLedger.filter((c) => caCoversPlatform(c, projectPlatform));
+  const ca = caCandidates.find((c) => c.platform === projectPlatform)
+    || caCandidates.find((c) => String(c.scope || '').trim() === '全平台')
+    || caCandidates[0] || null;
+  const platformLabel = projectPlatform || '项目所属平台';
   const files = store.list('files', orgId).filter((f) => f.project_id === projectId && f.sha256);
   const caSubmitted = store.list('ca_submissions', orgId).find((c) => c.project_id === projectId);
   const packet = store.list('submission_packets', orgId).find((p) => p.project_id === projectId);
@@ -46,7 +78,7 @@ function computeReadiness(domain, orgId, projectId) {
 
   const caValid = !!ca && ca.status === 'active'
     && (!ca.valid_until || new Date(ca.valid_until).getTime() >= Date.now())
-    && (!ca.scope || ca.scope === '全平台' || ca.scope.includes('合肥'));
+    && caCoversPlatform(ca, projectPlatform);
   const regOk = !!reg && reg.registration_status === 'registered'
     && (Number(reg.deposit_amount || 0) <= 0 || reg.deposit_status === 'paid');
   const checkOk = !!latestCheck && latestCheck.can_export === true && latestCheck.status === 'reviewed';
@@ -81,9 +113,12 @@ function computeReadiness(domain, orgId, projectId) {
       pass: regOk,
       reason: !reg ? '无报名台账' : reg.registration_status !== 'registered' ? '报名未完成' : '报名完成且保证金已按金额要求缴纳',
       source: reg ? { type: 'registration_ledger', id: reg.id } : null },
-    { key: 'ca_valid', label: '合肥优质采 CA 台账有效、在有效期内且适用范围覆盖',
+    { key: 'ca_valid', label: `${platformLabel} CA 台账有效、在有效期内且适用范围覆盖`,
       pass: caValid,
-      reason: !ca ? 'CA 台账缺失合肥优质采' : ca.status !== 'active' ? 'CA 状态非有效' : 'CA 有效且在有效期内',
+      reason: !ca ? `CA 台账缺失项目所属平台（${platformLabel}）`
+        : ca.status !== 'active' ? 'CA 状态非有效'
+          : !caCoversPlatform(ca, projectPlatform) ? `CA 台账（${ca.platform}）适用范围不覆盖 ${platformLabel}`
+            : 'CA 有效且在有效期内',
       source: ca ? { type: 'ca_ledger', id: ca.id } : null },
     { key: 'materials', label: '递交材料清单齐备且哈希可计算',
       pass: files.length > 0,
@@ -415,6 +450,9 @@ function attachDelivery(DomainService) {
       const expId = checkMap.export_ready && checkMap.export_ready.id;
       const exp = this.store.get('export_packages', expId, orgId);
       const items = buildPacketItems(project, exp);
+      const caSource = checkMap.ca_valid;
+      const caRow = caSource ? this.store.get('ca_ledger', caSource.id, orgId) : null;
+      const platform = String(project.platform || (caRow && caRow.platform) || '').trim() || '未指定平台';
       // 清单指纹绑定导出摘要 export_sha256：递交包与正式导出物一一对应、可追溯
       const manifest_sha256 = sha256(JSON.stringify({
         export_package_id: exp.id, export_sha256: exp.export_sha256,
@@ -423,14 +461,14 @@ function attachDelivery(DomainService) {
       const e = createEntity({
         prefix: 'spk', orgId, status: 'preparing', createdBy: actor.id,
         data: {
-          project_id: pid, project_name: project.name, platform: '合肥优质采',
+          project_id: pid, project_name: project.name, platform,
           approval_id: (checkMap.approval && checkMap.approval.id) || null,
           quote_id: (checkMap.quote_frozen && checkMap.quote_frozen.id) || null,
           registration_id: (checkMap.registration && checkMap.registration.id) || null,
           ca_ledger_id: (checkMap.ca_valid && checkMap.ca_valid.id) || null,
           export_package_id: exp.id, export_sha256: exp.export_sha256,
           check_report_id: (checkMap.check_passed && checkMap.check_passed.id) || null,
-          items, manifest_sha256, checklist: [...SUBMISSION_CHECKLIST],
+          items, manifest_sha256, checklist: buildSubmissionChecklist(platform),
           readiness, confirm_code: null, confirmed_by: null, confirmed_at: null,
           receipt_id: null, note: note || null,
           compliance_note: 'CA 介质不云端托管，由授权人本地插 KEY 完成签章与递交，系统仅编排与留痕',
@@ -570,4 +608,4 @@ function attachDelivery(DomainService) {
   });
 }
 
-module.exports = { attachDelivery };
+module.exports = { attachDelivery, computeReadiness, caCoversPlatform, buildSubmissionChecklist, SUBMISSION_CHECKLIST };

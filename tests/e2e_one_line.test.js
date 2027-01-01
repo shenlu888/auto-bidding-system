@@ -12,6 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { DomainService } = require('../packages/domain/src');
 const { createServer } = require('../apps/api/src/server');
+const { approveAll } = require('./helpers');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'abs-e2e-'));
 const admin = { id: 'usr_admin', role: 'admin', org_id: 'org_demo' };
@@ -70,7 +71,9 @@ test('一条线：采集 → 甄选立项 → 报价与证据章节 → 检查�
   d.freezeQuote(ORG, q.id, admin);
   assert.equal(d.getProject(ORG, project.id, admin).status, 'preparing');
 
-  // ⑤ 智能编制：严格引用 + 7 张资料表证据 → 人工确认
+  // ⑤ 招标要求确认 + 智能编制（要求→响应→证据逐条）→ 人工确认
+  const el = d.addElement({ orgId: ORG, projectId: project.id, kind: 'qualification', title: '具备有效营业执照', actor: admin });
+  d.confirmElement(ORG, el.id, 'approve', admin);
   const sec = d.generateSection({ orgId: ORG, projectId: project.id, chapter: '资格响应', mode: 'strict',
     evidenceIds: [rec.id], actor: admin });
   assert.equal(sec.generation_status, 'draft');
@@ -82,7 +85,7 @@ test('一条线：采集 → 甄选立项 → 报价与证据章节 → 检查�
   const reg = d.addRegistration({ orgId: ORG, projectId: project.id, deposit_amount: 0, actor: admin });
   d.transitionRegistration(ORG, reg.id, 'registered', {}, admin);
   d.initApproval(ORG, project.id, admin);
-  for (let i = 1; i <= 5; i++) d.decideApproval(ORG, project.id, { step: i, decision: 'approve' }, admin);
+  approveAll(d, ORG, project.id, admin);
   const chk = d.runPreExportCheck(ORG, { projectId: project.id }, admin);
   assert.equal(chk.can_export, true, JSON.stringify(chk.findings.filter((f) => f.level === 'blocking')));
   d.reviewCheckReport(ORG, chk.id, { decision: 'approve' }, admin);

@@ -13,8 +13,11 @@
  *   - 导出须授权人二次确认凭据，全过程 append-only 审计留痕；
  *   - 不涉及 CA 证书/私钥，CA 介质不云端托管。
  */
+const fs = require('node:fs');
+const path = require('node:path');
 const { createEntity } = require('./entity');
 const { now, sha256, fail, ERROR_CODES } = require('../../shared/src');
+const { buildDocx } = require('./docx');
 
 const COMPANY_TABLES = Object.freeze(['company_profile', 'company_qualification', 'company_equipment',
   'company_performance', 'company_price_history', 'company_material_cost', 'company_case_assets']);
@@ -200,6 +203,105 @@ function composeAssembly(store, orgId, projectId, gate) {
   };
 }
 
+/** 按导出包内容渲染真实 Word（.docx）正文块（Iteration 10 · E4） */
+function buildExportDocxBlocks(store, orgId, pkg) {
+  const project = store.get('projects', pkg.project_id, orgId);
+  const sections = store.list('sections', orgId).filter((s) => s.project_id === pkg.project_id && s.status === 'confirmed');
+  const quotes = store.list('quotes', orgId).filter((q) => q.project_id === pkg.project_id);
+  const frozen = quotes.find((q) => q.status === 'frozen') || null;
+  const indexes = pkg.indexes || {};
+  const blocks = [
+    { type: 'title', text: project.name },
+    { type: 'subtitle', text: '投 标 文 件' },
+    { type: 'para', text: `项目编号：${project.code || '—'}    所属平台：${project.platform || '—'}` },
+    { type: 'para', text: `导出包：${pkg.id}    清单指纹(SHA-256)：${pkg.manifest_sha256 || '—'}` },
+    { type: 'para', text: '本文件由系统按已人工确认的章节、冻结报价与证据索引汇编；签章、加密与递交由授权人在本地完成。' },
+    { type: 'pagebreak' },
+    { type: 'heading', text: '目录' },
+  ];
+  (indexes.table_of_contents || []).forEach((t) => {
+    blocks.push({ type: 'para', text: `${t.seq}. ${t.name}（${t.volume}）`, indent: false });
+  });
+  blocks.push({ type: 'pagebreak' });
+
+  for (const vol of (pkg.directory_tree || [])) {
+    blocks.push({ type: 'heading', text: vol.name });
+    for (const node of (vol.children || [])) {
+      if (node.type === 'section') {
+        const sec = sections.find((s) => s.id === node.source_id);
+        if (!sec) continue;
+        blocks.push({ type: 'heading', text: node.name });
+        const lines = String(sec.body || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        for (const line of lines) {
+          if (line === `【${sec.chapter || sec.title}】` || line === '一、招标要求与逐条响应') continue;
+          blocks.push({ type: 'para', text: line, indent: !/^\d+\./.test(line) });
+        }
+        if (Array.isArray(sec.responses) && sec.responses.length) {
+          blocks.push({ type: 'para', text: '要求—响应—证据对照表：', indent: false });
+          blocks.push({
+            type: 'table',
+            headers: ['序号', '类型', '招标要求', '响应状态', '证明依据'],
+            rows: sec.responses.map((r, i) => [
+              String(i + 1), r.requirement_kind || '', r.requirement || '',
+              r.response_status + (r.deviation ? `（${r.deviation}）` : ''),
+              (r.evidence_ids || []).length ? `${(r.evidence_ids || []).length} 项已关联证据` : '无',
+            ]),
+          });
+        }
+      } else if (node.type === 'quote') {
+        blocks.push({ type: 'heading', text: '报 价 文 件' });
+        blocks.push({ type: 'para', text: `报价单 ${node.source_id}（版本 v${node.version}，已冻结）` });
+        if (frozen) {
+          blocks.push({
+            type: 'table',
+            headers: ['序号', '项目', '规格/工艺', '数量', '单位', '单价(元)', '合价(元)'],
+            rows: (frozen.lines || []).map((l, i) => [
+              String(i + 1), l.name || l.item_name || '', l.spec_craft || l.spec || '',
+              String(l.qty ?? ''), l.unit || '', String(l.unit_price ?? l.quoted_unit_price ?? ''), String(l.amount ?? ''),
+            ]),
+          });
+          blocks.push({ type: 'para', text: `不含税小计：${frozen.subtotal ?? '—'} 元；税额：${frozen.tax ?? '—'} 元；含税合计：${frozen.total ?? '—'} 元`, indent: false });
+        }
+      } else if (node.type === 'response_list') {
+        const rows = (indexes.response_list || []);
+        if (!rows.length) continue;
+        blocks.push({ type: 'heading', text: `参数响应与偏离表（${rows.length} 项）` });
+        blocks.push({
+          type: 'table',
+          headers: ['参数编号', '参数名称', '招标要求', '我方响应', '偏离情况', '状态'],
+          rows: rows.map((r) => [r.param_code || '', r.param_name || '', r.requirement || '',
+            `${r.response_value ?? ''}${r.response_unit || ''}`, r.deviation_type || '', r.status || '']),
+        });
+      } else if (node.type === 'evidence_index') {
+        const rows = (indexes.evidence_index || []);
+        if (!rows.length) continue;
+        blocks.push({ type: 'heading', text: `证明依据索引（${rows.length} 条）` });
+        blocks.push({
+          type: 'table',
+          headers: ['序号', '证据名称', '所属资料表', '来源文件', '页码', '有效期至'],
+          rows: rows.map((e, i) => [String(i + 1), e.name || e.evidence_id || '', e.table || '',
+            e.source_file || '', e.source_page ? String(e.source_page) : '', e.valid_until || '—']),
+        });
+      } else if (node.type === 'attachment_bundle') {
+        const rows = (indexes.attachment_index || []);
+        blocks.push({ type: 'heading', text: `招标文件及附件（${rows.length} 份）` });
+        blocks.push({
+          type: 'table',
+          headers: ['序号', '文件名称', '类别', '版本', 'SHA-256'],
+          rows: rows.map((f, i) => [String(i + 1), f.name || '', f.category || '', String(f.version ?? ''), f.sha256 || '']),
+        });
+      }
+    }
+  }
+  blocks.push({ type: 'pagebreak' });
+  blocks.push({ type: 'para', text: '—— 本投标文件汇编稿结束 ——', indent: false });
+  return blocks;
+}
+
+function safeFileName(s) {
+  return String(s || '项目').replace(/[\\/:*?"<>|\r\n\t]+/g, '_').replace(/\s+/g, '_').slice(0, 60);
+}
+
 function attachAssembly(DomainService) {
   Object.assign(DomainService.prototype, {
     /** 实时只读组装预览（不入库，可随时查看差异报告用于整改） */
@@ -257,9 +359,25 @@ function attachAssembly(DomainService) {
         throw fail(ERROR_CODES.INVALID_ARGUMENT, '导出须填写授权人二次确认凭据');
       }
       const exportedAt = now();
+      // P0-E4：正式导出生成真实 Word(.docx)，落盘并登记 SHA-256（零外部依赖）
+      const docxBuffer = buildDocx(buildExportDocxBlocks(this.store, orgId, cur));
+      const docxSha = sha256(docxBuffer);
+      const exportsDir = path.join(this.store.dataDir, 'exports');
+      fs.mkdirSync(exportsDir, { recursive: true });
+      const fileName = `${safeFileName(cur.project_name)}-投标文件-${cur.id}.docx`;
+      const filePath = path.join(exportsDir, `${cur.id}.docx`);
+      fs.writeFileSync(filePath, docxBuffer);
+      const document = {
+        name: fileName, format: 'docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        size: docxBuffer.length, sha256: docxSha,
+        path: path.posix.join('exports', `${cur.id}.docx`),
+        generated_at: exportedAt,
+      };
       const export_sha256 = sha256(JSON.stringify({
-        manifest_sha256: cur.manifest_sha256, confirm_code: String(confirm_code).trim(),
-        exported_at: exportedAt, exported_by: actor.id, format: 'structured_manifest_v1',
+        manifest_sha256: cur.manifest_sha256, document_sha256: docxSha,
+        confirm_code: String(confirm_code).trim(),
+        exported_at: exportedAt, exported_by: actor.id, format: 'docx+structured_manifest_v2',
       }));
       const updated = this.store.update('export_packages', id, orgId, {
         status: 'exported',
@@ -267,12 +385,14 @@ function attachAssembly(DomainService) {
         exported_by: actor.id,
         confirm_code: String(confirm_code).trim(),
         export_note: note,
-        export_format: 'structured_manifest_v1',
+        export_format: 'docx+structured_manifest_v2',
+        document,
         export_sha256,
-        render_note: '零外部依赖模式输出结构化清单与检查报告；真实 Word/PDF 渲染待引入文档依赖',
+        render_note: '正式导出物为 Word(.docx) 投标文件（封面/目录/章节逐条响应/报价/响应表/证据索引）+ 结构化清单；CA 签章与加密仍由授权人本地完成',
       }, { actor: actor.id, transitionKind: 'export_package', requestId });
       this.store.audit({ orgId, actor: actor.id, action: 'assembly_export', targetType: 'export_packages',
-        targetId: id, after: { project_id: cur.project_id, export_sha256, manifest_sha256: cur.manifest_sha256, note: note || null }, requestId });
+        targetId: id, after: { project_id: cur.project_id, export_sha256, manifest_sha256: cur.manifest_sha256,
+          document_sha256: docxSha, document_size: docxBuffer.length, note: note || null }, requestId });
       this.advanceProjectStatus(orgId, cur.project_id, 'exported', actor, requestId,
         ['draft', 'active', 'approved', 'preparing', 'compiling', 'pending_review', 'pending_final', 'frozen']);
       return updated;
@@ -288,12 +408,22 @@ function attachAssembly(DomainService) {
       return updated;
     },
 
+    /** 下载正式导出的 Word 投标文件（仅导出后可取） */
+    getExportDocument(orgId, id, actor) {
+      this.assertPermission(actor, 'assembly:read');
+      const p = this.store.get('export_packages', id, orgId);
+      if (!p.document || !p.document.path) throw fail(ERROR_CODES.NOT_FOUND, '该导出包尚未生成 Word 文档（仅正式导出后可用）');
+      const abs = path.join(this.store.dataDir, p.document.path);
+      if (!fs.existsSync(abs)) throw fail(ERROR_CODES.NOT_FOUND, '导出文档文件不存在，请重新导出');
+      return { name: p.document.name, mime: p.document.mime, buffer: fs.readFileSync(abs), sha256: p.document.sha256 };
+    },
+
     /** 结构化导出清单（供下载/归档核对） */
     getExportManifest(orgId, id, actor) {
       this.assertPermission(actor, 'assembly:read');
       const p = this.store.get('export_packages', id, orgId);
       return {
-        schema: 'abs.export.manifest.v1',
+        schema: 'abs.export.manifest.v2',
         export_package_id: p.id,
         project_id: p.project_id,
         project_name: p.project_name,
@@ -302,6 +432,7 @@ function attachAssembly(DomainService) {
         manifest_sha256: p.manifest_sha256,
         export_sha256: p.export_sha256 || null,
         export_format: p.export_format || null,
+        document: p.document || null,
         exported_at: p.exported_at || null,
         exported_by: p.exported_by || null,
         confirm_code: p.confirm_code || null,

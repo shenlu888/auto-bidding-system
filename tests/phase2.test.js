@@ -8,6 +8,7 @@ const path = require('node:path');
 const { DomainService } = require('../packages/domain/src');
 const { ERROR_CODES } = require('../packages/shared/src');
 const { createServer } = require('../apps/api/src/server');
+const { approveAll, approver } = require('./helpers');
 const { matchKeywords, scoreOpportunity, evaluateCaGate } = require('../packages/domain/src/radar');
 const { generateSectionContent } = require('../packages/domain/src/compilation');
 
@@ -115,9 +116,23 @@ test('5 级人工审批流：顺序执行、驳回终止、项目独立、角色
   // 只读角色不可审批
   assert.throws(() => d.decideApproval('org_demo', p1.id, { step: 1, decision: 'approve' }, { id: 'u', role: 'viewer' }),
     (e) => e.code === ERROR_CODES.FORBIDDEN);
-  let cur = null;
-  for (let i = 1; i <= 5; i++) cur = d.decideApproval('org_demo', p1.id, { step: i, decision: 'approve' }, admin);
+  const cur = approveAll(d, 'org_demo', p1.id, admin);
   assert.equal(cur.status, 'approved');
+  // 审批人分离（P0-F1）：同一审批人连续审批 / 发起人终审均被拒绝
+  const p3 = d.createProject({ orgId: 'org_demo', name: 'P3', actor: admin });
+  d.initApproval('org_demo', p3.id, admin);
+  d.decideApproval('org_demo', p3.id, { step: 1, decision: 'approve' }, approver(admin, 0));
+  assert.throws(() => d.decideApproval('org_demo', p3.id, { step: 2, decision: 'approve' }, approver(admin, 0)),
+    (e) => e.code === ERROR_CODES.FORBIDDEN && /审批人分离/.test(e.message));
+  d.decideApproval('org_demo', p3.id, { step: 2, decision: 'approve' }, approver(admin, 1));
+  d.decideApproval('org_demo', p3.id, { step: 3, decision: 'approve' }, approver(admin, 2));
+  assert.throws(() => d.decideApproval('org_demo', p3.id, { step: 4, decision: 'approve' }, admin),
+    (e) => e.code === ERROR_CODES.FORBIDDEN && /发起人/.test(e.message));
+  d.decideApproval('org_demo', p3.id, { step: 4, decision: 'approve' }, approver(admin, 3));
+  assert.throws(() => d.decideApproval('org_demo', p3.id, { step: 5, decision: 'approve' }, approver(admin, 0)),
+    (e) => e.code === ERROR_CODES.FORBIDDEN && /审批人分离/.test(e.message));
+  d.decideApproval('org_demo', p3.id, { step: 5, decision: 'approve' }, approver(admin, 4));
+  assert.equal(d.getApproval('org_demo', p3.id, admin).status, 'approved');
   // p2 驳回终止且不可继续，p1 不受影响
   const rej = d.decideApproval('org_demo', p2.id, { step: 1, decision: 'reject', comment: '资质不符' }, admin);
   assert.equal(rej.terminated, true);

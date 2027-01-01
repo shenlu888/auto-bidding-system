@@ -145,6 +145,18 @@ function readLocalSource(dataDir, date) {
     }));
 }
 
+/** 公开公告中超出商机基础字段的结构化扩展（来自站点适配器）：有则带出，无则忽略 */
+function pickNoticeExtras(n) {
+  const keys = ['project_name', 'project_category', 'tenderer', 'agency', 'contact', 'supervisor',
+    'qualification_method', 'joint_bid_allowed', 'question_deadline', 'opening_time', 'opening_place',
+    'attachments', 'addenda', 'timeline', 'notice_type', 'site_adapter', 'parse_confidence'];
+  const out = {};
+  for (const k of keys) {
+    if (n[k] !== undefined && n[k] !== null && n[k] !== '' && !(Array.isArray(n[k]) && n[k].length === 0)) out[k] = n[k];
+  }
+  return out;
+}
+
 function attachHarvest(DomainService) {
   Object.assign(DomainService.prototype, {
     /** 采集与甄选配置（关键词矩阵 / 品类 / 区域 / 平台梯队 / 默认条件 / 调度时间） */
@@ -160,7 +172,7 @@ function attachHarvest(DomainService) {
 
     /** 新建/更新采集规则；规则含区域范围、同类型品类、平台、每日执行时间与甄选条件 */
     upsertCrawlRule({ orgId, id, name, regions, categories, platforms, schedule_time,
-      conditions, source_url, enabled, actor, requestId }) {
+      conditions, source_url, site_adapter, enabled, actor, requestId }) {
       this.assertPermission(actor, 'harvest:write');
       if (!name || !name.trim()) throw fail(ERROR_CODES.INVALID_ARGUMENT, '规则名称必填');
       const payload = {
@@ -171,6 +183,7 @@ function attachHarvest(DomainService) {
         schedule_time: /^\d{2}:\d{2}$/.test(schedule_time || '') ? schedule_time : DEFAULT_SCHEDULE_TIME,
         conditions: { ...DEFAULT_CONDITIONS, ...(conditions || {}) },
         source_url: source_url || null,
+        site_adapter: site_adapter || null,
       };
       if (id) {
         const cur = this.store.get('crawl_rules', id, orgId);
@@ -345,11 +358,14 @@ function attachHarvest(DomainService) {
         const run = createEntity({ prefix: 'crw', orgId, status: 'running', createdBy: a.id,
           data: { crawl_date: day, rule_id: rule.id, rule_name: rule.name,
             rule_snapshot: { regions: rule.regions, categories: rule.categories, platforms: rule.platforms,
-              conditions: rule.conditions, schedule_time: rule.schedule_time },
+              conditions: rule.conditions, schedule_time: rule.schedule_time,
+              site_adapter: rule.site_adapter || null },
             source_url: rule.source_url || null,
+            site_adapter: rule.site_adapter || null,
             source_kind: fetcher || this._crawlFetcher ? 'injected' : (rule.source_url ? 'public_url' : 'demo_source'),
             trigger: a.id === 'system' ? 'scheduler' : 'manual',
-            fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, error: null } });
+            fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, error: null,
+            degraded: false, alert_code: null, alert_message: null } });
         this.store.insert('crawl_runs', run);
 
         let notices = [];
@@ -361,6 +377,29 @@ function attachHarvest(DomainService) {
             { status: 'failed', error: String(e.message || e) },
             { actor: a.id, transitionKind: 'crawl_run', requestId });
           out.push({ rule_id: rule.id, crawl_run_id: failed.id, error: failed.error });
+          continue;
+        }
+
+        // 空采守护（P0-A3）：0 条不是"今天没有新公告"，而是"没采到"——降级并告警，不发布空简报
+        if (!notices.length) {
+          const code = rule.source_url ? 'EMPTY_OR_PARSE_ZERO' : 'EMPTY_SOURCE';
+          const message = rule.source_url
+            ? `公开源未解析出任何公告（0 条），疑似页面结构变更或入口不可用：${rule.source_url}`
+            : '本地公开源当日返回 0 条公告，请核对数据源配置';
+          const alert = createEntity({ prefix: 'hal', orgId, status: 'open', createdBy: a.id,
+            data: { date: day, rule_id: rule.id, rule_name: rule.name, crawl_run_id: run.id,
+              code, message, source_url: rule.source_url || null, source_kind: run.source_kind,
+              site_adapter: rule.site_adapter || null } });
+          this.store.insert('harvest_alerts', alert);
+          const degraded = this.store.update('crawl_runs', run.id, orgId,
+            { status: 'degraded', degraded: true, alert_code: code, alert_message: message,
+              fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, completed_at: now() },
+            { actor: a.id, transitionKind: 'crawl_run', requestId });
+          this.store.audit({ orgId, actor: a.id, action: 'daily_harvest_degraded', targetType: 'crawl_runs',
+            targetId: run.id, after: { crawl_date: day, rule_id: rule.id, code, alert_id: alert.id }, requestId });
+          out.push({ rule_id: rule.id, crawl_run_id: run.id, status: 'degraded', degraded: true,
+            alert_id: alert.id, alert_code: code, alert_message: message,
+            fetched: 0, new_count: 0, duplicate_count: 0, filtered_out: 0, skipped: false });
           continue;
         }
 
@@ -381,7 +420,8 @@ function attachHarvest(DomainService) {
             notice_fingerprint: fp, notice_no: n.notice_no || null, publish_date: n.publish_date || day,
             crawl_run_id: run.id, crawl_date: day, crawl_rule_id: rule.id,
             categories: scope.categories, category_labels: scope.categories.map((c) => CATEGORY_LABELS[c] || c),
-            source: 'daily_crawl' });
+            source: 'daily_crawl',
+            ...pickNoticeExtras(n) });
           this.scoreOpportunityById(orgId, o.id, a, requestId);
           const pooled = this.store.update('opportunities', o.id, orgId, { status: 'pooled' },
             { actor: a.id, transitionKind: 'opportunity', requestId });
@@ -396,7 +436,7 @@ function attachHarvest(DomainService) {
         const brief = this._publishDailyBrief(orgId, { date: day, rule, crawlRun: finished, actor: a, requestId });
         this.store.audit({ orgId, actor: a.id, action: 'daily_harvest', targetType: 'crawl_runs',
           targetId: run.id, after: { crawl_date: day, ...stats, brief_id: brief.id }, requestId });
-        out.push({ rule_id: rule.id, crawl_run_id: run.id, brief_id: brief.id, ...stats, skipped: false });
+        out.push({ rule_id: rule.id, crawl_run_id: run.id, status: 'completed', degraded: false, brief_id: brief.id, ...stats, skipped: false });
       }
       return { date: day, runs: out };
     },
@@ -441,6 +481,15 @@ function attachHarvest(DomainService) {
       this.assertPermission(actor, 'harvest:read');
       let rows = this.store.list('crawl_runs', orgId);
       if (date) rows = rows.filter((r) => r.crawl_date === date);
+      return rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    },
+
+    /** 采集告警列表（空采/降级等；用于工作台提示与后续通知推送） */
+    listHarvestAlerts(orgId, actor, { date, status } = {}) {
+      this.assertPermission(actor, 'harvest:read');
+      let rows = this.store.list('harvest_alerts', orgId);
+      if (date) rows = rows.filter((r) => r.date === date);
+      if (status) rows = rows.filter((r) => r.status === status);
       return rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     },
 

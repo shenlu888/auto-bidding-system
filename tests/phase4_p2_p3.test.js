@@ -9,6 +9,7 @@ const path = require('node:path');
 const { DomainService } = require('../packages/domain/src');
 const { ERROR_CODES } = require('../packages/shared/src');
 const { createServer } = require('../apps/api/src/server');
+const { approveAll } = require('./helpers');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'abs-p4b-'));
 const admin = { id: 'usr_admin', role: 'admin', org_id: 'org_demo' };
@@ -38,7 +39,7 @@ function buildExportReadyProject(d) {
     evidenceIds: [ev.id], actor: admin });
   d.reviewSection('org_demo', tech.id, 'confirm', admin);
   d.initApproval('org_demo', p.id, admin);
-  for (let i = 1; i <= 5; i++) d.decideApproval('org_demo', p.id, { step: i, decision: 'approve' }, admin);
+  approveAll(d, 'org_demo', p.id, admin);
   const chk = d.runPreExportCheck('org_demo', { projectId: p.id }, admin);
   assert.equal(chk.can_export, true, JSON.stringify(chk.findings));
   d.reviewCheckReport('org_demo', chk.id, { decision: 'approve' }, admin);

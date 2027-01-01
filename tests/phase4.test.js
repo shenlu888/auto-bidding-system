@@ -10,6 +10,7 @@ const { DomainService } = require('../packages/domain/src');
 const { ERROR_CODES } = require('../packages/shared/src');
 const { evaluateDeviation, parseRequirement } = require('../packages/domain/src/response');
 const { createServer } = require('../apps/api/src/server');
+const { approveAll } = require('./helpers');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'abs-p4-'));
 const admin = { id: 'usr_admin', role: 'admin', org_id: 'org_demo' };
@@ -20,6 +21,7 @@ const analyst = { id: 'usr_analyst', role: 'analyst', org_id: 'org_demo' };
 function buildCleanProject(d) {
   const p = d.createProject({ orgId: 'org_demo', name: 'Phase4 门禁演示', actor: admin });
   d.uploadFile({ orgId: 'org_demo', projectId: p.id, name: '招标文件.pdf', category: 'tender_doc', content: 'demo', actor: admin });
+  d.addElement({ orgId: 'org_demo', projectId: p.id, kind: 'qualification', title: '具备有效营业执照', actor: admin });
   for (const e of d.listElements('org_demo', admin).filter((x) => x.project_id === p.id)) {
     d.confirmElement('org_demo', e.id, 'approve', admin);
   }
@@ -33,7 +35,7 @@ function buildCleanProject(d) {
     evidenceIds: [ev.id], actor: admin });
   d.reviewSection('org_demo', sec.id, 'confirm', admin);
   d.initApproval('org_demo', p.id, admin);
-  for (let i = 1; i <= 5; i++) d.decideApproval('org_demo', p.id, { step: i, decision: 'approve' }, admin);
+  approveAll(d, 'org_demo', p.id, admin);
   return { p, ev };
 }
 

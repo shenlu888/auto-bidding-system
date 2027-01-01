@@ -12,6 +12,7 @@
 const http = require('node:http');
 const https = require('node:https');
 const { URL } = require('node:url');
+const { selectSiteAdapter, SITE_ADAPTERS } = require('./site-adapters');
 
 const DEFAULTS = Object.freeze({
   timeoutMs: 8000,
@@ -214,13 +215,28 @@ function parsePublicNotices(text, { contentType = '', baseUrl = '' } = {}) {
     .slice(0, 200);
 }
 
-/** 领域层入口：按规则 source_url 拉取并解析公告 */
+/** 领域层入口：按规则 source_url 拉取并解析公告；命中站点适配器时优先走适配器结构化解析 */
 async function fetchRuleNotices(rule, options = {}) {
   const r = await fetchPublicSource(rule.source_url, options);
+  const adapter = selectSiteAdapter(rule.source_url, rule.site_adapter);
+  if (adapter) {
+    let parsed = [];
+    try { parsed = adapter.parse(r.body, { url: r.finalUrl, contentType: r.contentType }) || []; }
+    catch (_) { parsed = []; }
+    if (parsed.length) {
+      return parsed.map((n) => ({
+        ...n,
+        source_url: n.source_url || r.finalUrl,
+        source: 'site_adapter:' + adapter.id,
+      }));
+    }
+    // 适配器未解析出公告：继续尝试通用解析；仍为 0 条时由 harvest 层判为 degraded 并告警
+  }
   return parsePublicNotices(r.body, { contentType: r.contentType, baseUrl: r.finalUrl })
     .map((n) => ({ ...n, source: 'public_url' }));
 }
 
 module.exports = {
   DEFAULTS, fetchPublicSource, parsePublicNotices, normalizeNotice, fetchRuleNotices,
+  selectSiteAdapter, SITE_ADAPTERS,
 };
